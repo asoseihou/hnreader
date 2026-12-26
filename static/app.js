@@ -6,6 +6,11 @@ const STATUS={Finished:'Completo',Publishing:'Em publicação','On Hiatus':'Em h
 const ORDERS={popular:'Mais populares',score:'Maior nota',az:'Título A–Z',new:'Mais recentes'}
 const langName=l=>{try{return new Intl.DisplayNames('pt-BR',{type:'language'}).of(l==='es-la'?'es-419':l)}catch{return l}}
 
+// título no idioma escolhido; sem ele, romaji
+const nameOf=m=>({en:m.title_en,ja:m.title_ja}[prefs.names])||m.title
+const otherNames=m=>[...new Set([m.title,m.title_en,m.title_ja])].filter(n=>n&&n!==nameOf(m)).join(' · ')
+const nameLang=m=>prefs.names==='ja'&&m.title_ja?'ja':''
+
 // textContent em tudo: título, nome de arquivo e texto do OCR nunca viram HTML
 function el(tag,props={},...kids){const n=Object.assign(document.createElement(tag),props);n.append(...kids.filter(k=>k!=null));return n}
 function select(options,value,label,onchange){
@@ -27,14 +32,14 @@ async function post(path,body,keepalive=false){
 // Cada navegação cancela os pedidos da anterior: resposta atrasada nunca pinta a tela nova.
 let nav=new AbortController(),poll
 const link=(...p)=>'#/'+p.map(encodeURIComponent).join('/')
-const pages={'':explore,m:manga,estante:shelf,historico:history_,arquivos:files,ler:readOnline,local:readLocal}
+const pages={'':explore,m:manga,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,local:readLocal}
 async function route(){
   leave();nav.abort();nav=new AbortController();clearTimeout(poll)
   const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
   let parts;try{parts=path.split('/').map(decodeURIComponent)}catch{parts=['']}
   const page=pages[parts[0]]||explore,reading=page===readOnline||page===readLocal
   $('reader').hidden=!reading;$('nav').hidden=$('view').hidden=reading
-  for(const a of $('nav').children)a.toggleAttribute('aria-current',a.hash===(parts[0]?'#/'+parts[0]:'#/'))
+  for(const a of $('nav').querySelectorAll('a'))a.toggleAttribute('aria-current',a.hash===(parts[0]?'#/'+parts[0]:'#/'))
   if(!reading)$('view').replaceChildren(el('p',{textContent:'Carregando…'}))
   try{await page(signal,parts.slice(1),new URLSearchParams(query))}
   catch(e){if(signal.aborted)return
@@ -62,10 +67,10 @@ async function explore(signal,_,q){
     select(all('Qualquer status',facets.statuses,STATUS),f.status,'Status',v=>go({status:v})),
     select(all('Todos os gêneros',facets.genres),f.genre,'Gênero',v=>go({genre:v})),
     select(ORDERS,f.order||'popular','Ordem',v=>go({order:v})),el('button',{textContent:'Buscar'}))
-  const r=await api('/api/search',Object.entries(f).filter(([,v])=>v),signal)
+  const r=await api('/api/search',Object.entries({...f,order:f.order==='az'&&['en','ja'].includes(prefs.names)?'az_'+prefs.names:f.order}).filter(([,v])=>v),signal)
   const last=Math.ceil(r.total/r.size),turnTo=(d,t,off)=>el('button',{textContent:t,disabled:off,onclick:()=>{go({page:String(r.page+d)});scrollTo(0,0)}})
   show(signal,form,el('p',{textContent:r.total.toLocaleString('pt-BR')+' títulos'}),
-    el('div',{className:'grid'},...r.rows.map(m=>card(link('m',m.id),m.title,[m.type,m.score&&'★ '+m.score].filter(Boolean).join(' · '),m.cover))),
+    el('div',{className:'grid'},...r.rows.map(m=>card(link('m',m.id),nameOf(m),[m.type,m.score&&'★ '+m.score].filter(Boolean).join(' · '),m.cover))),
     last>1&&el('div',{className:'pager'},turnTo(-1,'← Anterior',!r.page),`${r.page+1} de ${last}`,turnTo(1,'Próxima →',r.page+1>=last)))
 }
 
@@ -77,7 +82,7 @@ async function manga(signal,[id]){
   const online=el('div',{},el('p',{textContent:'Procurando capítulos…'}))
   show(signal,el('div',{className:'detail'},
     el('div',{},m.cover?el('img',{src:m.cover,alt:''}):null),
-    el('div',{},el('h1',{textContent:m.title}),el('div',{className:'ja',lang:'ja',textContent:m.title_ja}),
+    el('div',{},el('h1',{textContent:nameOf(m),lang:nameLang(m)}),el('div',{className:'ja',textContent:otherNames(m)}),
       el('p',{textContent:[m.type,STATUS[m.status]||m.status,m.year,m.score&&'★ '+m.score,m.authors.replaceAll('|',' · ')].filter(Boolean).join(' · ')}),
       el('p',{textContent:m.genres.split('|').join(' · ')}),el('p',{textContent:m.synopsis}),
       el('div',{className:'row'},select(LISTS,m.list,'Estante',async v=>{try{await post('/api/list',{id:m.id,list:v});flash('Estante atualizada')}catch(e){flash(e.message)}})),
@@ -113,13 +118,13 @@ async function shelf(signal){
   const rows=await api('/api/shelf',null,signal)
   show(signal,el('h1',{textContent:'Minha estante'}),!rows.length&&el('p',{textContent:'Vazia. Abra um título e escolha uma lista.'}),
     ...Object.entries(LISTS).flatMap(([k,name])=>{const list=rows.filter(r=>r.list===k)
-      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link('m',r.id),r.title||'Fora do catálogo',r.type||'',r.cover)))]:[]}))
+      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link('m',r.id),nameOf(r)||'Fora do catálogo',r.type||'',r.cover)))]:[]}))
 }
 async function history_(signal){
   const rows=await api('/api/history',null,signal)
   show(signal,el('h1',{textContent:'Histórico'}),!rows.length&&el('p',{textContent:'Nada lido ainda.'}),
     el('div',{className:'grid'},...rows.map(r=>{const local=r.key.startsWith('local:'),id=r.key.slice(local?6:4)
-      return card(local?link('local',id):link('ler',r.source,id,r.lang,r.chapter),r.title||id,`${local?'':r.label+' · '}p. ${r.page+1} de ${r.pages}`,r.cover)})))
+      return card(local?link('local',id):link('ler',r.source,id,r.lang,r.chapter),nameOf(r)||id,`${local?'':r.label+' · '}p. ${r.page+1} de ${r.pages}`,r.cover)})))
 }
 
 // ---------- arquivos locais ----------
@@ -150,7 +155,7 @@ async function readOnline(signal,[source,id,lang,chapter]){
   const [m,list,info]=await Promise.all([api('/api/manga',{id},signal),api('/api/chapters',{source,ref:ed.ref,lang},signal),api('/api/pages',{source,chapter},signal)])
   if(signal.aborted)return
   const i=list.findIndex(c=>c.id===chapter),c=list[i]
-  open({key:'mal:'+id,source,chapter,lang,label:c?chapterLabel(c):'Capítulo',title:m.title+` (${[c?.by,sources[source]].filter(Boolean).join(', ')})`,back:link('m',id),
+  open({key:'mal:'+id,source,chapter,lang,label:c?chapterLabel(c):'Capítulo',title:nameOf(m)+` (${[c?.by,sources[source]].filter(Boolean).join(', ')})`,back:link('m',id),
     pages:Array.from({length:info.count},(_,n)=>({src:'/page?'+new URLSearchParams({source,chapter,n:n+1}),blocks:[]})),
     list:list.map(x=>[link('ler',source,id,lang,x.id),chapterLabel(x)]),index:i,
     scroll:['Manhwa','Manhua'].includes(m.type)},m.progress)
@@ -211,7 +216,7 @@ function moved(){
 function saveProgress(keepalive=false){
   clearTimeout(saveTimer);if(!book||!dirty)return
   dirty=false;const {key,source,chapter,label,lang,pages}=book
-  post('/api/progress',{key,source,chapter,label,lang,page:Math.min(at+count(),pages.length)-1,pages:pages.length},keepalive).catch(e=>{if(!keepalive)flash('Progresso não salvo: '+e.message)})
+  post('/api/progress',{key,source,chapter,label,lang,first:at,page:Math.min(at+count(),pages.length)-1,pages:pages.length},keepalive).catch(e=>{if(!keepalive)flash('Progresso não salvo: '+e.message)})
 }
 function leave(){saveProgress();watcher?.disconnect();closePop();book=null}
 
@@ -309,5 +314,7 @@ document.addEventListener('keydown',e=>{
 })
 addEventListener('resize',()=>document.querySelectorAll('.page').forEach(p=>p.fit()))
 addEventListener('pagehide',()=>saveProgress(true))
+$('names').lastElementChild.value=prefs.names||'romaji'
+$('names').lastElementChild.onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
 addEventListener('hashchange',route)
 route()

@@ -10,7 +10,8 @@ DB = Path(__file__).resolve().parent / "dados" / "catalogo.db"
 ZIP = DB.with_name("anime-manga.zip")
 PAGE = 36
 ORDER = {"popular": "m.members DESC", "score": "m.score DESC, m.members DESC",
-         "az": "m.title COLLATE NOCASE", "new": "m.year DESC, m.members DESC"}
+         "az": "m.title COLLATE NOCASE", "az_en": "COALESCE(NULLIF(m.title_en,''),m.title) COLLATE NOCASE",
+         "az_ja": "COALESCE(NULLIF(m.title_ja,''),m.title)", "new": "m.year DESC, m.members DESC"}
 SKIP_TYPES = {"Light Novel", "Novel"}
 
 
@@ -86,7 +87,7 @@ def search(q="", type_="", status="", genres=(), order="popular", page=0):
     page = max(0, min(int(page), 100_000))
     with connect() as con:
         total = con.execute("SELECT count(*)" + sql, args).fetchone()[0]
-        rows = con.execute("SELECT m.id,m.title,m.type,m.status,m.chapters,m.score,m.cover" + sql +
+        rows = con.execute("SELECT m.id,m.title,m.title_en,m.title_ja,m.type,m.status,m.chapters,m.score,m.cover" + sql +
                            f" ORDER BY {ORDER.get(order, ORDER['popular'])}, m.id LIMIT {PAGE} OFFSET ?",
                            [*args, page * PAGE]).fetchall()
     return {"total": total, "page": page, "size": PAGE, "rows": [dict(r) for r in rows]}

@@ -4,6 +4,8 @@ Catálogo, leitura e estudo de japonês num app que roda só neste computador (`
 
 - **Explorar:** 60 mil títulos em SQLite, com busca em inglês, romaji ou japonês.
 - **Ler online:** MangaDex pela API pública, com crédito aos grupos e respeito aos limites. Outras fontes: `fontes/LEIA-ME.md`.
+- **Achar por imagem:** capa (hash, 5.000 títulos mais populares) ou título em japonês (OCR). Tudo local.
+- **Match e Wrapped:** recomendações por escolhas e retrospectiva da leitura.
 - **Meus arquivos:** `biblioteca/Série/Volume/` ou `biblioteca/Série/Volume.cbz`, com OCR, dicionário e Anki.
 - **Estante e histórico** em `dados/usuario.db`. Faça backup deste arquivo.
 
@@ -23,7 +25,7 @@ Depois abra com `abrir.cmd`. Testes: `.venv\Scripts\python -X utf8 -m unittest`
 
 ## Estrutura
 
-`app.py` servidor, OCR, dicionário e Anki · `catalog.py` catálogo · `store.py` dados do usuário · `sources.py` registro de fontes · `dex.py` MangaDex · `static/` interface
+`app.py` servidor, OCR, dicionário e Anki · `catalog.py` catálogo · `store.py` dados do usuário · `sources.py` registro de fontes · `dex.py` MangaDex · `finder.py` busca por imagem · `taste.py` Match e Wrapped · `static/` interface
 
 ## Créditos
 

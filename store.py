@@ -30,6 +30,7 @@ def init():
                 lang TEXT NOT NULL, source TEXT NOT NULL, page INTEGER NOT NULL, pages INTEGER NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS seen(key TEXT, chapter TEXT, page INTEGER, day TEXT,
                 PRIMARY KEY(key, chapter, page)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS finished(key TEXT, chapter TEXT, day TEXT, PRIMARY KEY(key, chapter)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS source_match(source TEXT, id INTEGER, ref TEXT, checked REAL NOT NULL, PRIMARY KEY(source, id));
         """)
 
@@ -50,14 +51,18 @@ def library():
         return [dict(r) for r in con.execute("SELECT id,list FROM library ORDER BY added DESC")]
 
 
-def save_progress(key, chapter, label, lang, source, page, pages):
-    page, pages = int(page), int(pages)
-    if not KEY.fullmatch(key) or not 0 <= page < pages <= 5000:
+def save_progress(key, chapter, label, lang, source, first, page, pages):
+    """first..page são as páginas visíveis (duas na página dupla)."""
+    first, page, pages = int(first), int(page), int(pages)
+    if not KEY.fullmatch(key) or not 0 <= first <= page < pages <= 5000 or page - first > 1:
         raise ValueError("Progresso inválido")
     with connect() as con:
         con.execute("INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?,?,?,?)",
                     (key, str(chapter)[:400], str(label)[:200], str(lang)[:10], str(source)[:30], page, pages, time.time()))
-        con.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))", (key, str(chapter)[:400], page))
+        con.executemany("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))",
+                        [(key, str(chapter)[:400], p) for p in range(first, page + 1)])
+        if page == pages - 1:
+            con.execute("INSERT OR IGNORE INTO finished VALUES(?,?,date('now','localtime'))", (key, str(chapter)[:400]))
 
 
 def progress(key=None):

@@ -22,8 +22,10 @@ from natsort import natsorted
 from PIL import Image
 
 import catalog
+import finder
 import sources
 import store
+import taste
 
 ROOT = Path(__file__).resolve().parent
 LIB = ROOT / "biblioteca"
@@ -32,8 +34,9 @@ PORT = 4180
 IMGS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 ZIPS = {".cbz", ".zip"}
 DECK, MODEL = "Mangá", "Leitor Mangá"
-STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
-CSP = ("default-src 'self'; img-src 'self' data: https://cdn.myanimelist.net; object-src 'none'; base-uri 'none'; "
+STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/tools.js": ("tools.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.myanimelist.net; object-src 'none'; base-uri 'none'; "
        "form-action 'none'; frame-ancestors 'none'")
 FIELDS = ["Palavra", "Leitura", "Significado", "Frase", "Imagem", "Fonte"]
 
@@ -298,7 +301,7 @@ def editions(mal_id, name):
 def with_titles(rows, get_id):
     """Junta título e capa do catálogo às linhas do usuário; itens locais ficam sem capa."""
     info = catalog.get([i for i in map(get_id, rows) if i])
-    return [{**r, **{k: info[get_id(r)][k] for k in ("title", "cover", "type")}} if get_id(r) in info else r for r in rows]
+    return [{**r, **{k: info[get_id(r)][k] for k in ("title", "title_en", "title_ja", "cover", "type")}} if get_id(r) in info else r for r in rows]
 
 
 # ---------- HTTP ----------
@@ -366,6 +369,12 @@ class Handler(BaseHTTPRequestHandler):
                                            parse_qs(u.query).get("genre", []), q.get("order", ""), int(q.get("page", 0))))
         elif u.path == "/api/facets":
             self.reply(200, catalog.facets(), cache="max-age=3600")
+        elif u.path == "/api/match":
+            self.reply(200, taste.pairs())
+        elif u.path == "/api/wrapped":
+            self.reply(200, taste.wrapped(q["period"]))
+        elif u.path == "/api/covers":
+            self.reply(200, finder.status())
         elif u.path == "/api/sources":
             self.reply(200, {k: getattr(m, "NAME", k) for k, m in SOURCES.items()})
         elif u.path == "/api/manga":
@@ -402,7 +411,21 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "Não encontrado"})
 
+    def find(self):
+        n = int(self.headers.get("Content-Length", 0))
+        if not 0 < n <= 8_000_000:
+            raise ValueError("Use uma imagem de até 8 MB.")
+        im = finder.decode(self.rfile.read(n))
+        if self.path == "/api/find/cover":
+            text, hits = [], finder.by_cover(im)
+        else:
+            text = finder.read_text(im)
+            hits = finder.by_text(text)
+        self.reply(200, {"text": text, "hits": with_titles(hits, lambda r: r["id"])})
+
     def post(self):
+        if self.path in ("/api/find/cover", "/api/find/text") and self.headers.get("Content-Type", "").startswith("image/"):
+            return self.find()
         if self.headers.get("Content-Type") != "application/json":
             raise ValueError("JSON esperado")
         n = int(self.headers.get("Content-Length", 0))
@@ -412,13 +435,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/ocr":
             ocr_start(d["id"])
             self.reply(200, {"ok": True})
+        elif self.path == "/api/match":
+            self.reply(200, taste.recommend(d["picks"]))
+        elif self.path == "/api/covers":
+            finder.index_start()
+            self.reply(200, {"ok": True})
         elif self.path == "/api/list":
             if int(d["id"]) not in catalog.get([d["id"]]):
                 raise FileNotFoundError
             store.set_list(d["id"], d["list"])
             self.reply(200, {"ok": True})
         elif self.path == "/api/progress":
-            store.save_progress(*(d[k] for k in ("key", "chapter", "label", "lang", "source", "page", "pages")))
+            store.save_progress(*(d[k] for k in ("key", "chapter", "label", "lang", "source", "first", "page", "pages")))
             self.reply(200, {"ok": True})
         elif self.path == "/api/lookup":
             self.reply(200, lookup(d["text"], int(d["at"])))

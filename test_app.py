@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -11,8 +12,10 @@ from PIL import Image
 import app
 import catalog
 import dex
+import finder
 import sources
 import store
+import taste
 
 
 class Dicionario(unittest.TestCase):
@@ -104,23 +107,69 @@ class Dados(unittest.TestCase):
         store.init()
 
     def test_progresso_e_estante(self):
-        store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 3, 10)
-        store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 4, 10)
+        store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 2, 3, 10)
+        store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 4, 4, 10)
         self.assertEqual(store.progress("mal:2")["page"], 4)
         for bad in [("x", 0, 1), ("mal:2", 5, 5), ("mal:2", -1, 5)]:
             with self.assertRaises(ValueError):
-                store.save_progress(bad[0], "c", "", "en", "", bad[1], bad[2])
+                store.save_progress(bad[0], "c", "", "en", "", bad[1], bad[1], bad[2])
         store.set_list(2, "lendo")
         store.set_list(2, "lido")
         self.assertEqual(store.library(), [{"id": 2, "list": "lido"}])
         with self.assertRaises(ValueError):
             store.set_list(2, "outra")
 
+    def test_wrapped(self):
+        for day, chapter, pages in [("2026-01-01", "a", 3), ("2026-01-02", "b", 2), ("2026-02-10", "c", 1)]:
+            with store.connect() as con:
+                con.executemany("INSERT INTO seen VALUES('mal:2',?,?,?)", [(chapter, p, day) for p in range(pages)])
+        w = taste.wrapped("ano", date(2026, 2, 15))
+        self.assertEqual((w["pages"], w["days"], w["streak"], w["opened"], w["titles"]), (6, 3, 2, 3, 1))
+        self.assertEqual(w["bars"], [("2026-01", 5), ("2026-02", 1)])
+        self.assertEqual(taste.wrapped("mes", date(2026, 2, 15))["pages"], 1)
+        store.save_progress("mal:2", "z", "", "en", "", 0, 1, 2)
+        self.assertEqual(taste.wrapped("tudo")["finished"], 1)
+
+    def test_match(self):
+        ps = taste.pairs()
+        self.assertEqual(len({m["id"] for p in ps for m in p}), 12)
+        store.set_list(2, "lido")  # Berserk
+        recs = taste.recommend([[a["id"], b["id"]] for a, b in ps])
+        self.assertEqual(len(recs), 3)
+        self.assertFalse({r["id"] for r in recs} & ({m["id"] for p in ps for m in p} | {2}))
+        with self.assertRaises(ValueError):
+            taste.recommend([])
+
     def test_nao_achado_e_lembrado(self):
         find = mock.Mock(return_value=None)
         store.match("mangadex", 1, find)
         store.match("mangadex", 1, find)
         find.assert_called_once()
+
+
+class Finder(unittest.TestCase):
+    def test_capa_escura_com_moldura(self):
+        im = Image.effect_noise((40, 60), 90).resize((400, 600)).convert("RGB")
+        other = Image.effect_noise((40, 60), 90).resize((400, 600)).convert("RGB")
+        framed = Image.new("RGB", (700, 900), "white")
+        framed.paste(im.point(lambda v: v * .6), (150, 150))
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(finder, "DB", Path(t) / "c.db"):
+            with finder.connect() as con:
+                con.executemany("INSERT INTO cover VALUES(?,?)", [(i, finder.dhash(x).to_bytes(32)) for i, x in ((1, im), (2, other))])
+                con.commit()
+            self.assertEqual(finder.by_cover(framed), [{"id": 1, "sure": True}])
+
+    def test_texto_com_erro_de_leitura(self):
+        ids = [h["id"] for h in finder.by_text(["進撃の巨入"])]
+        self.assertEqual(catalog.get(ids[:1])[ids[0]]["title"], "Shingeki no Kyojin")
+        ids = [h["id"] for h in finder.by_text(["東京喰種"])]
+        self.assertIn("Tokyo Ghoul", [catalog.get([i])[i]["title"] for i in ids])
+        self.assertEqual(finder.by_text(["", "あ", '"*']), [])
+
+    def test_recusa_o_que_nao_e_imagem(self):
+        for bad in (b"", b"<svg/>", b"GIF89a"):
+            with self.assertRaises(ValueError):
+                finder.decode(bad)
 
 
 class Catalogo(unittest.TestCase):
