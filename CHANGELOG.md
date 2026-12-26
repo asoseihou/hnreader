@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 1.0.0 — 2026-12-26
+
+- App de Windows com instalador e janela própria: servidor reescrito em Rust, sem precisar de Python.
+- Catálogo, dicionário e índice de capas já vêm no instalador.
+- OCR opcional, instalado por um botão em Meus arquivos.
+- Com o celular ligado, fechar a janela mantém o leitor na bandeja.
+- O leitor carrega quatro páginas adiante, em vez de duas.
+- Saiu a pasta `fontes/`: o app não carrega mais código externo.
+
 ## 0.4.0 — 2026-12-26
 
 - Aviso de capítulos novos dos títulos em Lendo.

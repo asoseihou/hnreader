@@ -221,17 +221,19 @@ const imgURL=(v,p)=>'/img?'+new URLSearchParams({v,p})
 async function files(signal){
   const [list,st,past]=await Promise.all([api('/api/library',null,signal),api('/api/ocr',null,signal),api('/api/history',null,signal)])
   const read=Object.fromEntries(past.map(p=>[p.key,p]))
-  const status=el('p',{role:'status'}),out=[]
+  const status=el('p',{role:'status'}),out=[],here=['127.0.0.1','localhost'].includes(location.hostname)
+  const act=(textContent,path,body)=>el('button',{textContent,onclick:async()=>{try{await post(path,body);route()}catch(e){flash(e.message)}}})
   for(const serie of new Set(list.map(v=>v.serie))){
     out.push(el('h2',{textContent:serie}),el('div',{className:'grid'},...list.filter(v=>v.serie===serie).map(v=>{
-      const c=card(v.pages?link('local',v.id):'#/arquivos',v.volume,read['local:'+v.id]?whereIs(read['local:'+v.id]):v.pages?v.pages+' páginas':'Compactado: processe o OCR para abrir',v.cover&&imgURL(v.id,v.cover),read['local:'+v.id])
-      if(!v.ocr)c.append(el('button',{textContent:'Processar OCR',disabled:!!st.id,onclick:async()=>{try{await post('/api/ocr',{id:v.id});route()}catch(e){flash(e.message)}}}))
+      const c=card(v.pages?link('local',v.id):'#/arquivos',v.volume,read['local:'+v.id]?whereIs(read['local:'+v.id]):v.pages?v.pages+' páginas':st.installed?'Compactado: processe o OCR para abrir':'Compactado: extraia em uma pasta ou instale o OCR',v.cover&&imgURL(v.id,v.cover),read['local:'+v.id])
+      if(!v.ocr&&st.installed)c.append(el('button',{textContent:'Processar OCR',disabled:!!st.id,onclick:async()=>{try{await post('/api/ocr',{id:v.id});route()}catch(e){flash(e.message)}}}))
       return c})))
   }
-  show(signal,el('h1',{textContent:'Meus arquivos'}),el('p',{},'Coloque volumes em ',el('code',{textContent:'biblioteca\\Série\\Volume'}),' ou ',el('code',{textContent:'biblioteca\\Série\\Volume.cbz'}),'. O OCR e o dicionário funcionam aqui.'),status,...out)
+  show(signal,el('h1',{textContent:'Meus arquivos'}),el('p',{},'Coloque volumes em ',el('code',{textContent:st.folder+'\\Série\\Volume'}),' ou ',el('code',{textContent:'Série\\Volume.cbz'}),'. Com o OCR, tocar em uma palavra abre o dicionário.'),
+    el('div',{className:'row'},...(here?[act('Abrir a pasta','/api/pasta',{})]:[]),...(here&&!st.installed&&!st.installing?[act('Instalar o OCR (cerca de 1,5 GB)','/api/ocr',{install:true})]:[])),status,...out)
   const watch=s=>{
-    status.textContent=s.id?`OCR de ${s.id}: ${s.done} de ${s.total||'?'} páginas.`:s.error||''
-    if(s.id)poll=setTimeout(async()=>{try{const n=await api('/api/ocr',null,signal);n.id?watch(n):route()}catch{if(!signal.aborted)status.textContent='O leitor foi encerrado. Abra-o de novo.'}},2000)
+    status.textContent=s.installing?s.installing+'… Pode continuar usando o leitor.':s.id?`OCR de ${s.id}: ${s.done} de ${s.total||'?'} páginas.`:s.error||''
+    if(s.id||s.installing)poll=setTimeout(async()=>{try{const n=await api('/api/ocr',null,signal);n.id||n.installing?watch(n):route()}catch{if(!signal.aborted)status.textContent='O leitor foi encerrado. Abra-o de novo.'}},2000)
   }
   if(!signal.aborted)watch(st)
 }
@@ -294,7 +296,7 @@ function draw(){
   const pages=book.pages.slice(at,at+count())
   $('paper').replaceChildren(...pages.map(p=>render(p)))
   $('shift').hidden=mode()!=='double'
-  for(const p of book.pages.slice(at+pages.length,at+pages.length+2))new Image().src=p.src
+  for(const p of book.pages.slice(at+pages.length,at+pages.length+4))new Image().src=p.src
   moved();textMode()
 }
 function textMode(){$('show').setAttribute('aria-pressed',!!prefs.show);$('paper').classList.toggle('show',!!prefs.show)}

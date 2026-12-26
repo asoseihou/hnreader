@@ -1,3 +1,0 @@
-mokuro==0.2.5
-urllib3
-segno

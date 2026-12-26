@@ -1,0 +1,38 @@
+[package]
+name = "leitor-manga"
+version = "1.0.0"
+edition = "2021"
+authors = ["asoseihou"]
+description = "Leitor de mangá local, com catálogo, dicionário e leitura pelo celular"
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+tauri = { version = "2.12", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-opener = "2.7"
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "net", "time"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+base64 = "0.23.1"
+chrono = "0.4.46"
+getrandom = "0.4.4"
+percent-encoding = "2.3.2"
+natord = "1.0.9"
+lindera = { version = "7.4.3", features = ["embed-ipadic"] }
+unicode-normalization = "0.1.26"
+sha2 = "0.10"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
