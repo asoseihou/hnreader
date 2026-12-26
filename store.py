@@ -33,6 +33,9 @@ def init():
             CREATE TABLE IF NOT EXISTS finished(key TEXT, chapter TEXT, day TEXT, PRIMARY KEY(key, chapter)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS source_match(source TEXT, id INTEGER, ref TEXT, checked REAL NOT NULL, PRIMARY KEY(source, id));
         """)
+        have = {r["name"] for r in con.execute("PRAGMA table_info(progress)")}
+        for col in {"n", "total"} - have:  # posição do capítulo na lista da fonte
+            con.execute(f"ALTER TABLE progress ADD COLUMN {col} INTEGER")
 
 
 def set_list(mal_id, name):
@@ -48,17 +51,19 @@ def set_list(mal_id, name):
 
 def library():
     with connect() as con:
-        return [dict(r) for r in con.execute("SELECT id,list FROM library ORDER BY added DESC")]
+        return [dict(r) for r in con.execute("SELECT l.id,l.list,p.label,p.page,p.pages,p.n,p.total FROM library l "
+                                              "LEFT JOIN progress p ON p.key='mal:'||l.id ORDER BY l.added DESC")]
 
 
-def save_progress(key, chapter, label, lang, source, first, page, pages):
+def save_progress(key, chapter, label, lang, source, first, page, pages, n=None, total=None):
     """first..page são as páginas visíveis (duas na página dupla)."""
     first, page, pages = int(first), int(page), int(pages)
-    if not KEY.fullmatch(key) or not 0 <= first <= page < pages <= 5000 or page - first > 1:
+    n, total = (int(n), int(total)) if n and total else (None, None)
+    if not KEY.fullmatch(key) or not 0 <= first <= page < pages <= 5000 or page - first > 1 or (n and not 1 <= n <= total):
         raise ValueError("Progresso inválido")
     with connect() as con:
-        con.execute("INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?,?,?,?)",
-                    (key, str(chapter)[:400], str(label)[:200], str(lang)[:10], str(source)[:30], page, pages, time.time()))
+        con.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (key, str(chapter)[:400], str(label)[:200], str(lang)[:10], str(source)[:30], page, pages, time.time(), n, total))
         con.executemany("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))",
                         [(key, str(chapter)[:400], p) for p in range(first, page + 1)])
         if page == pages - 1:
@@ -71,6 +76,13 @@ def progress(key=None):
             r = con.execute("SELECT * FROM progress WHERE key=?", (key,)).fetchone()
             return dict(r) if r else None
         return [dict(r) for r in con.execute("SELECT * FROM progress ORDER BY updated DESC LIMIT 200")]
+
+
+def chapters_read(key):
+    """Páginas já vistas por capítulo e os capítulos terminados."""
+    with connect() as con:
+        return {"seen": {r["chapter"]: r["c"] for r in con.execute("SELECT chapter, count(*) c FROM seen WHERE key=? GROUP BY chapter", (key,))},
+                "done": [r["chapter"] for r in con.execute("SELECT chapter FROM finished WHERE key=?", (key,))]}
 
 
 def match(source, mal_id, find):

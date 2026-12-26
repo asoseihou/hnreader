@@ -1,5 +1,5 @@
-// Telas de Finder, Match e Wrapped. Usa os utilitários de app.js.
-const hitCard=(m,sub)=>card(link('m',m.id),nameOf(m),sub,m.cover)
+// Telas de Finder, Match, Wrapped e Ler no celular. Usa os utilitários de app.js.
+const hitCard=(m,sub)=>card(link('m',m.id),nameOf(m),sub,coverOf(m.id,m.cover))
 
 // ---------- achar por imagem ----------
 async function findPage(signal){
@@ -46,9 +46,9 @@ async function matchPage(signal){
   const step=async i=>{
     if(i<pairs.length){
       const [a,b]=pairs[i],option=(m,other)=>el('button',{className:'pick',onclick:()=>{picks.push([m.id,other.id]);step(i+1)}},
-        el('img',{src:m.cover,alt:''}),el('strong',{textContent:nameOf(m),lang:nameLang(m)}),el('small',{textContent:m.genres.split('|').slice(0,3).join(' · ')}))
-      return show(signal,el('h1',{textContent:'Qual você leria?'}),el('p',{textContent:`${i+1} de ${pairs.length}`}),
-        el('div',{className:'pair'},option(a,b),option(b,a)),el('p',{},el('button',{textContent:'Pular este par',onclick:()=>step(i+1)})))
+        picture(coverOf(m.id,m.cover,true)),el('strong',{textContent:nameOf(m),lang:nameLang(m)}),el('small',{textContent:m.genres.split('|').slice(0,3).join(' · ')}))
+      return show(signal,el('div',{className:'mt'},el('div',{},el('h1',{textContent:'Qual você leria?'}),el('div',{className:'dots',ariaHidden:'true'},...pairs.map((_,k)=>el('i',{className:k<=i?'on':''}))),
+        el('p',{textContent:`${i+1} de ${pairs.length}`}),el('button',{textContent:'Pular este par',onclick:()=>step(i+1)})),option(a,b),option(b,a)))
     }
     const again=el('button',{textContent:'Jogar de novo',onclick:route})
     if(!picks.length)return show(signal,el('p',{textContent:'Você pulou todos os pares.'}),again)
@@ -64,15 +64,30 @@ async function matchPage(signal){
 const PERIODS={mes:'Este mês',ano:'Este ano',tudo:'Desde o começo'}
 async function wrappedPage(signal,[period='ano']){
   const w=await api('/api/wrapped',{period},signal),n=x=>x.toLocaleString('pt-BR')
-  const head=[el('h1',{textContent:'Wrapped'}),el('div',{className:'row'},select(PERIODS,period,'Período',v=>location.hash=link('wrapped',v)))]
+  const head=[el('h1',{textContent:{mes:'Seu mês',ano:'Seu ano',tudo:'Sua história'}[period]+' em mangá'}),el('div',{className:'row'},select(PERIODS,period,'Período',v=>location.hash=link('wrapped',v)))]
   if(!w.pages)return show(signal,...head,el('p',{textContent:'Nada lido neste período.'}))
   const max=Math.max(...w.bars.map(b=>b[1])),stat=(v,t)=>el('div',{},el('strong',{textContent:n(v)}),t)
-  const label=d=>new Date(d+(d.length===7?'-01':'')+'T12:00').toLocaleDateString('pt-BR',d.length===7?{month:'short',year:'2-digit'}:{day:'numeric',month:'short'})
-  show(signal,...head,
-    el('div',{className:'stats'},stat(w.pages,'páginas'),stat(w.titles,'títulos'),stat(w.opened,'capítulos abertos'),stat(w.finished,'capítulos terminados'),stat(w.days,'dias de leitura'),stat(w.streak,'dias seguidos no recorde')),
-    el('h2',{textContent:period==='mes'?'Páginas por dia':'Páginas por mês'}),
-    el('ul',{className:'bars'},...w.bars.map(([d,v])=>{const bar=el('span');bar.style.width=v/max*100+'%';return el('li',{},el('small',{textContent:label(d)}),el('div',{},bar),n(v))})),
+  const label=d=>new Date(d+(d.length===7?'-01':'')+'T12:00').toLocaleDateString('pt-BR',d.length===7?{month:'short',year:'2-digit'}:{day:'numeric'})
+  show(signal,el('div',{className:'wr'},el('div',{className:'stats'},...head,stat(w.pages,'páginas'),stat(w.titles,'títulos'),stat(w.opened,'capítulos abertos'),stat(w.finished,'capítulos terminados'),stat(w.days,'dias de leitura'),stat(w.streak,'dias seguidos no recorde')),
+    el('div',{},el('h2',{textContent:period==='mes'?'Páginas por dia':'Páginas por mês'}),
+    el('ul',{className:'bars'},...w.bars.map(([d,v])=>{const bar=el('span');bar.style.height=v/max*85+'%';return el('li',{},n(v),bar,label(d))})),
     el('h2',{textContent:'Mais lidos'}),
-    el('div',{className:'grid'},...w.top.map(m=>{const local=m.key.startsWith('local:'),id=m.key.slice(local?6:4);return card(link(local?'local':'m',id),nameOf(m)||id,n(m.pages)+' páginas',m.cover)})),
-    w.genres.length&&el('h2',{textContent:'Gêneros'}),w.genres.length&&el('p',{textContent:w.genres.map(([g,v])=>`${g} (${n(v)} p.)`).join(' · ')}))
+    el('div',{className:'grid'},...w.top.map(m=>{const local=m.key.startsWith('local:'),id=m.key.slice(local?6:4);return card(link(local?'local':'m',id),nameOf(m)||id,n(m.pages)+' páginas',coverOf(id,m.cover))})),
+    ...(!w.genres.length?[]:[el('h2',{textContent:'Gêneros'}),el('p',{textContent:w.genres.map(([g,v])=>`${g} (${n(v)} p.)`).join(' · ')})]))))
+}
+
+// ---------- ler no celular ----------
+const RULE='New-NetFirewallRule -DisplayName "Leitor de manga" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 4180 -RemoteAddress LocalSubnet -Profile Any'
+async function phonePage(signal,_,q,s){
+  s??=await api('/api/celular',null,signal)
+  const act=(textContent,body,className='')=>el('button',{textContent,className,onclick:async()=>{try{phonePage(signal,_,q,await post('/api/celular',body))}catch(e){flash(e.message)}}})
+  const step=t=>el('li',{textContent:t})
+  if(!s.on)return show(signal,el('h1',{textContent:'Ler no celular'}),
+    el('p',{textContent:'O celular abre este mesmo leitor pelo navegador, com seu progresso, sua estante e seus arquivos. Seus arquivos saem deste computador, e os capítulos e as capas vêm das fontes na hora, sem ficar guardados no computador.'}),
+    el('p',{textContent:'Só aparelhos no seu Wi-Fi que lerem o QR code conseguem entrar.'}),act('Ligar',{on:true},'go'))
+  show(signal,el('h1',{textContent:'Ler no celular'}),el('ol',{},step('Conecte o celular ao mesmo Wi-Fi deste computador.'),step('Aponte a câmera para o QR code e abra o endereço.'),step('Deixe o computador ligado e o leitor aberto enquanto lê.')),
+    el('img',{className:'qr',src:s.qr,alt:'QR code para entrar no leitor'}),
+    el('p',{className:'dim',textContent:'O QR code dá acesso ao leitor: não compartilhe a imagem. A conexão não é criptografada, então use só em uma rede sua.'}),
+    el('h2',{textContent:'Não abriu no celular?'}),el('p',{},'O Firewall do Windows pode estar bloqueando. Se ele perguntar, permita. Se não perguntar, abra o PowerShell como administrador e rode: ',el('code',{textContent:RULE})),
+    el('div',{className:'row'},act('Desligar',{on:false}),act('Desconectar todos os celulares',{on:true,reset:true})))
 }

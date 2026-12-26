@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 0.3.0 — 2026-12-26
+
+- Visual Página de revista em todas as telas, no computador e no celular.
+- Índice: lista densa com ordenação, prévia e teclado.
+- Progresso: posição no mangá, mapa de capítulos e barra na estante, no histórico e no leitor.
+- Luz: claro, papel, noite ou igual ao aparelho, e brilho da página.
+- Ler no celular pela rede de casa, com QR code e chave.
+- Capas passam pelo computador sem ficar gravadas.
+- Corrige a possibilidade de abrir duas cópias do leitor na mesma porta no Windows.
+
 ## 0.2.0 — 2026-12-26
 
 - Títulos em romaji, inglês ou japonês (original), à escolha.

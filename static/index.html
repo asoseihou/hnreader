@@ -1,16 +1,21 @@
 <!doctype html>
 <html lang="pt-BR">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Leitor de mangá</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
 <script src="/tools.js" defer></script>
 <script src="/app.js" defer></script>
 <nav id="nav" aria-label="Seções">
-  <a href="#/">Explorar</a><a href="#/estante">Minha estante</a><a href="#/historico">Histórico</a><a href="#/arquivos">Meus arquivos</a>
-  <a href="#/achar">Achar por imagem</a><a href="#/match">Match</a><a href="#/wrapped">Wrapped</a>
-  <label id="names">Títulos em <select><option value="romaji">romaji</option><option value="en">inglês</option><option value="ja">japonês (original)</option></select></label>
+  <a href="#/">Explorar</a><a href="#/indice">Índice</a><a href="#/estante">Estante</a><a href="#/historico">Histórico</a>
+  <button id="more" aria-expanded="false" aria-controls="extra">Mais</button>
+  <div id="extra">
+    <a href="#/arquivos">Meus arquivos</a><a href="#/achar">Achar por imagem</a><a href="#/match">Match</a><a href="#/wrapped">Wrapped</a>
+    <a href="#/celular" id="phone" hidden>Ler no celular</a>
+    <label>Títulos <select id="names"><option value="romaji">romaji</option><option value="en">inglês</option><option value="ja">japonês (original)</option></select></label>
+    <label>Luz <select data-light></select></label>
+  </div>
 </nav>
 <main id="view"></main>
 <section id="reader" hidden>
@@ -22,9 +27,11 @@
     </select>
     <button id="shift" title="Corrige o par quando a capa é página única">Deslocar par</button>
     <button id="show" aria-pressed="false" title="Mostrar todo o texto (T)">Texto</button>
-    <button id="next" aria-label="Avançar">←</button><span id="pos"></span><button id="prev" aria-label="Voltar página">→</button>
+    <label>Luz <select data-light></select></label>
+    <label>Brilho <input id="glow" type="range" min="40" max="100" step="5"></label>
   </div>
   <div id="paper" tabindex="-1"></div>
+  <div id="foot"><button id="next" aria-label="Avançar">←</button><input id="seek" type="range" min="1" aria-label="Página"><button id="prev" aria-label="Voltar página">→</button><span id="pos"></span></div>
 </section>
 <div id="pop" role="dialog" aria-label="Dicionário" hidden></div>
 <div id="flash" role="status" hidden></div>

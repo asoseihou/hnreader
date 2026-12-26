@@ -5,6 +5,7 @@ import io
 import json
 import mimetypes
 import re
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import threading
 import urllib.request
 import webbrowser
 import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,7 +23,9 @@ from natsort import natsorted
 from PIL import Image
 
 import catalog
+import covers
 import finder
+import lan
 import sources
 import store
 import taste
@@ -36,7 +39,7 @@ ZIPS = {".cbz", ".zip"}
 DECK, MODEL = "Mangá", "Leitor Mangá"
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/tools.js": ("tools.js", "text/javascript"), "/app.css": ("app.css", "text/css")}
-CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.myanimelist.net; object-src 'none'; base-uri 'none'; "
+CSP = ("default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; "
        "form-action 'none'; frame-ancestors 'none'")
 FIELDS = ["Palavra", "Leitura", "Significado", "Frase", "Imagem", "Fonte"]
 
@@ -277,6 +280,7 @@ def details(mal_id):
         raise FileNotFoundError
     m["list"] = next((x["list"] for x in store.library() if x["id"] == mal_id), "")
     m["progress"] = store.progress(f"mal:{mal_id}")
+    m["read"] = store.chapters_read(f"mal:{mal_id}")
     return m
 
 
@@ -312,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def reply(self, code, body, ctype="application/json; charset=utf-8", cache="no-store"):
+    def reply(self, code, body, ctype="application/json; charset=utf-8", cache="no-store", headers=()):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
@@ -322,6 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Referrer-Policy", "no-referrer")
+        for h in headers:
+            self.send_header(*h)
         if code >= 400:  # o corpo do pedido pode não ter sido lido; não reusar a conexão
             self.send_header("Connection", "close")
         self.end_headers()
@@ -329,14 +335,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         """Impede que outro site aberto no navegador use este servidor."""
-        port = self.server.server_port
-        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        ip, port = self.server.server_address
+        hosts = {f"{ip}:{port}"} | (set() if self.server.lan else {f"localhost:{port}"})
         origin = self.headers.get("Origin")
         return self.headers.get("Host") in hosts and (not origin or origin in {"http://" + h for h in hosts})
 
     def handle_request(self, fn):
         if not self.local():
             return self.reply(403, {"error": "Somente local"})
+        if self.server.lan and not lan.allowed(self.client_address[0], self.headers.get("Cookie")):
+            return self.enter()
         try:
             fn()
         except ConnectionError:
@@ -347,10 +355,28 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": f"Falta o campo {e}"})
         except (ValueError, TypeError) as e:
             self.reply(400, {"error": str(e)})
+        except PermissionError:
+            self.reply(403, {"error": "Só no computador"})
         except FileNotFoundError:
             self.reply(404, {"error": "Não encontrado"})
         except Exception as e:
             self.reply(500, {"error": f"Erro interno: {e}"})
+
+    def enter(self):
+        """Celular sem cookie: aceita a chave do QR code ou explica como entrar."""
+        u = urlsplit(self.path)
+        if self.command == "GET" and u.path == "/entrar" and lan.key_ok(parse_qs(u.query).get("k", [""])[0]):
+            return self.reply(303, b"", headers=[("Location", "/"), ("Set-Cookie",
+                              f"{lan.COOKIE}={lan.config()['key']}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")])
+        if u.path.startswith("/api/"):
+            return self.reply(401, {"error": "Celular desconectado. Leia o QR code de novo."})
+        self.reply(401, '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                        '<title>Leitor de mangá</title><h1>Leia o QR code</h1><p>No computador, abra o leitor e entre em '
+                        '<b>Ler no celular</b>.'.encode(), "text/html; charset=utf-8")
+
+    def only_here(self):
+        if self.server.lan:
+            raise PermissionError
 
     def do_GET(self):
         self.handle_request(self.get)
@@ -375,6 +401,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, taste.wrapped(q["period"]))
         elif u.path == "/api/covers":
             self.reply(200, finder.status())
+        elif u.path == "/entrar":
+            self.reply(303, b"", headers=[("Location", "/")])
+        elif u.path == "/api/celular":
+            self.only_here()
+            self.reply(200, lan.status())
+        elif u.path == "/capa":
+            data = covers.get(int(q["id"]), q.get("g") == "1")
+            self.reply(200, data, sources.image_type(data), "private, max-age=604800")
         elif u.path == "/api/sources":
             self.reply(200, {k: getattr(m, "NAME", k) for k, m in SOURCES.items()})
         elif u.path == "/api/manga":
@@ -440,13 +474,22 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/covers":
             finder.index_start()
             self.reply(200, {"ok": True})
+        elif self.path == "/api/celular":
+            self.only_here()
+            key = secrets.token_urlsafe(24) if d.get("reset") else lan.config()["key"]
+            if d["on"]:
+                lan.start(Handler, PORT)
+            else:
+                lan.stop()
+            lan.save(bool(d["on"]), key)
+            self.reply(200, lan.status())
         elif self.path == "/api/list":
             if int(d["id"]) not in catalog.get([d["id"]]):
                 raise FileNotFoundError
             store.set_list(d["id"], d["list"])
             self.reply(200, {"ok": True})
         elif self.path == "/api/progress":
-            store.save_progress(*(d[k] for k in ("key", "chapter", "label", "lang", "source", "first", "page", "pages")))
+            store.save_progress(*(d[k] for k in ("key", "chapter", "label", "lang", "source", "first", "page", "pages")), d.get("n"), d.get("total"))
             self.reply(200, {"ok": True})
         elif self.path == "/api/lookup":
             self.reply(200, lookup(d["text"], int(d["at"])))
@@ -467,12 +510,18 @@ def main():
     store.init()
     url = f"http://127.0.0.1:{PORT}/"
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        server = lan.Server(("127.0.0.1", PORT), Handler)
     except OSError:
         print("O leitor já está aberto em", url)
         webbrowser.open(url)
         return
     print("Leitor em", url, "- feche esta janela para encerrar.")
+    if lan.config()["on"]:
+        try:
+            lan.start(Handler, PORT)
+            print("Celular ligado na rede de casa.")
+        except ValueError as e:
+            print("Celular desligado:", e)
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
     server.serve_forever()

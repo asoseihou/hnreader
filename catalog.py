@@ -87,7 +87,7 @@ def search(q="", type_="", status="", genres=(), order="popular", page=0):
     page = max(0, min(int(page), 100_000))
     with connect() as con:
         total = con.execute("SELECT count(*)" + sql, args).fetchone()[0]
-        rows = con.execute("SELECT m.id,m.title,m.title_en,m.title_ja,m.type,m.status,m.chapters,m.score,m.cover" + sql +
+        rows = con.execute("SELECT m.id,m.title,m.title_en,m.title_ja,m.type,m.status,m.score,m.cover,m.year,m.members,m.genres" + sql +
                            f" ORDER BY {ORDER.get(order, ORDER['popular'])}, m.id LIMIT {PAGE} OFFSET ?",
                            [*args, page * PAGE]).fetchall()
     return {"total": total, "page": page, "size": PAGE, "rows": [dict(r) for r in rows]}

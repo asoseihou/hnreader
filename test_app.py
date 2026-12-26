@@ -3,6 +3,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -13,6 +15,7 @@ import app
 import catalog
 import dex
 import finder
+import lan
 import sources
 import store
 import taste
@@ -115,9 +118,25 @@ class Dados(unittest.TestCase):
                 store.save_progress(bad[0], "c", "", "en", "", bad[1], bad[1], bad[2])
         store.set_list(2, "lendo")
         store.set_list(2, "lido")
-        self.assertEqual(store.library(), [{"id": 2, "list": "lido"}])
+        self.assertEqual([(r["id"], r["list"], r["page"]) for r in store.library()], [(2, "lido", 4)])
+        store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 9, 9, 10, 3, 40)
+        self.assertEqual((store.progress("mal:2")["n"], store.progress("mal:2")["total"]), (3, 40))
+        self.assertEqual(store.chapters_read("mal:2"), {"seen": {"c": 4}, "done": ["c"]})
+        with self.assertRaises(ValueError):
+            store.save_progress("mal:2", "c", "", "en", "", 0, 0, 5, 41, 40)
         with self.assertRaises(ValueError):
             store.set_list(2, "outra")
+
+    def test_banco_antigo_ganha_colunas_sem_perder_dados(self):
+        with store.connect() as con:
+            con.execute("DROP TABLE progress")
+            con.execute("CREATE TABLE progress(key TEXT PRIMARY KEY, chapter TEXT NOT NULL, label TEXT NOT NULL, lang TEXT NOT NULL,"
+                        " source TEXT NOT NULL, page INTEGER NOT NULL, pages INTEGER NOT NULL, updated REAL NOT NULL)")
+            con.execute("INSERT INTO progress VALUES('mal:2','c','Cap. 9','en','mangadex',3,20,1.0)")
+        store.init()
+        store.init()
+        p = store.progress("mal:2")
+        self.assertEqual((p["label"], p["page"], p["n"]), ("Cap. 9", 3, None))
 
     def test_wrapped(self):
         for day, chapter, pages in [("2026-01-01", "a", 3), ("2026-01-02", "b", 2), ("2026-02-10", "c", 1)]:
@@ -170,6 +189,53 @@ class Finder(unittest.TestCase):
         for bad in (b"", b"<svg/>", b"GIF89a"):
             with self.assertRaises(ValueError):
                 finder.decode(bad)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
+class Celular(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        # 127.0.0.2 faz o papel do IP da rede sem abrir nada para fora
+        for p in (mock.patch.object(lan, "FILE", Path(t.name) / "c.json"), mock.patch.object(lan, "address", lambda: "127.0.0.2")):
+            p.start()
+            self.addCleanup(p.stop)
+        lan.start(app.Handler, 0)
+        self.addCleanup(lan.stop)
+        self.base = "http://127.0.0.2:%d" % lan.server.server_port
+
+    def ask(self, path, data=None, **headers):
+        req = urllib.request.Request(self.base + path, data, headers)
+        try:
+            return urllib.request.build_opener(NoRedirect).open(req, timeout=5)
+        except urllib.error.HTTPError as e:
+            return e
+
+    def test_so_entra_com_a_chave(self):
+        for path in ("/", "/app.js", "/api/history", "/capa?id=2", "/entrar", "/entrar?k=errada", "/entrar?k=%C3%A9"):
+            with self.subTest(path):
+                self.assertEqual(self.ask(path).status, 401)
+        self.assertEqual(self.ask("/api/history", Cookie="leitor=errada").status, 401)
+        r = self.ask(lan.status()["url"].removeprefix(self.base))
+        cookie = r.headers["Set-Cookie"].split(";")[0]
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+        self.assertIn("HttpOnly", r.headers["Set-Cookie"])
+        self.assertEqual(self.ask("/api/facets", Cookie=cookie).status, 200)
+        # o celular não controla o próprio acesso, e outro site não usa o cookie dele
+        self.assertEqual(self.ask("/api/celular", Cookie=cookie).status, 403)
+        self.assertEqual(self.ask("/api/celular", b'{"on":true}', Cookie=cookie, **{"Content-Type": "application/json"}).status, 403)
+        self.assertEqual(self.ask("/api/facets", Cookie=cookie, Origin="http://mau.example").status, 403)
+        self.assertEqual(self.ask("/api/facets", Cookie=cookie, Host="mau.example").status, 403)
+        lan.save(True, "x" * 32)  # trocar a chave desconecta todos
+        self.assertEqual(self.ask("/api/facets", Cookie=cookie).status, 401)
+
+    def test_porta_nao_abre_duas_vezes(self):
+        with self.assertRaises(OSError):
+            lan.Server(lan.server.server_address, app.Handler)
 
 
 class Catalogo(unittest.TestCase):
