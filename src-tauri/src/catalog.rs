@@ -21,8 +21,65 @@ fn order(name: &str) -> &'static str {
     }
 }
 
+/// Menor número de erros (letra a mais, a menos, trocada ou invertida com a vizinha) para achar `q` dentro de `text`.
+fn typos(q: &[char], text: &str) -> usize {
+    let (mut before, mut prev): (Vec<usize>, Vec<usize>) = (vec![], (0..=q.len()).collect());
+    let (mut best, mut last) = (q.len(), None);
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let mut row = vec![0; q.len() + 1]; // zero: o trecho pode começar em qualquer ponto do título
+        for i in 1..=q.len() {
+            row[i] = (prev[i - 1] + usize::from(q[i - 1] != c)).min(prev[i] + 1).min(row[i - 1] + 1);
+            if i > 1 && !before.is_empty() && last == Some(q[i - 1]) && q[i - 2] == c {
+                row[i] = row[i].min(before[i - 2] + 1);
+            }
+        }
+        best = best.min(row[q.len()]);
+        (before, prev, last) = (prev, row, Some(c));
+    }
+    best
+}
+
+/// Títulos mais próximos do que foi digitado, quando a busca exata não acha nada.
+fn similar(q: &str) -> R<Vec<i64>> {
+    let q: Vec<char> = q.trim().to_lowercase().chars().collect();
+    if !(5..=40).contains(&q.len()) {
+        return Ok(vec![]);
+    }
+    let (mut best, mut out) = ((q.len() / 5).min(3), vec![]);
+    let con = connect()?;
+    let mut st = con.prepare("SELECT id,title,title_en,title_ja FROM manga")?;
+    let mut found = st.query([])?;
+    while let Some(r) = found.next()? {
+        for i in 1..4 {
+            let d = r.get_ref(i)?.as_str_or_null().ok().flatten().map_or(usize::MAX, |t| typos(&q, t));
+            if d < best {
+                out.clear();
+                best = d;
+            }
+            if d == best {
+                out.push(r.get(0)?);
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn search(q: &str, kind: &str, status: &str, genres: &[String], by: &str, page: i64) -> R<Value> {
+    let exact = query(q, None, kind, status, genres, by, page)?;
+    if exact["total"] != 0 {
+        return Ok(exact);
+    }
+    let mut near = query("", Some(similar(q)?), kind, status, genres, by, page)?;
+    near["similar"] = json!(near["total"] != 0);
+    Ok(near)
+}
+
+fn query(q: &str, ids: Option<Vec<i64>>, kind: &str, status: &str, genres: &[String], by: &str, page: i64) -> R<Value> {
     let (mut cond, mut args): (Vec<String>, Vec<Sql>) = (vec![], vec![]);
+    if let Some(ids) = ids {
+        cond.push(format!("m.id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")));
+    }
     let q = cut(q.trim(), 200);
     if q.chars().count() >= 3 {
         cond.push("m.id IN (SELECT rowid FROM names WHERE names MATCH ?)".into());
@@ -102,4 +159,15 @@ pub fn cover(id: i64, large: bool) -> R<Vec<u8>> {
         return source("Capa indisponível.");
     }
     Ok(data)
+}
+
+#[cfg(test)]
+#[test]
+fn acha_com_erro_de_digitacao() {
+    let d = |q: &str, t| typos(&q.chars().collect::<Vec<_>>(), t);
+    for (q, want) in [("frieren", 0), ("freieren", 1), ("frieen", 1), ("firieren", 1), ("firren", 2), ("ferieren", 1)] {
+        assert_eq!(d(q, "Sousou no Frieren"), want, "{q}");
+    }
+    assert_eq!(d("naurto", "NARUTO"), 1);
+    assert_eq!(d("frieren", ""), 7);
 }

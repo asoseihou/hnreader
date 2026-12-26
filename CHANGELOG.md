@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.1.0 — 2026-12-26
+
+- A busca aceita erros de digitação: "freieren" acha Frieren.
+- Sem capítulos em português ou inglês, a ficha abre com as edições oficiais no topo.
+- A ficha pula idiomas sem capítulos, e o seletor continua disponível durante a busca e nos erros.
+- O progresso segue o número do capítulo: outro idioma ou grupo não conta de novo.
+- O aviso de capítulo novo some depois da leitura.
+- Na rolagem, o capítulo reabre na página certa mesmo com a internet lenta.
+- "Completar com inglês" vem ligado.
+
 ## 1.0.0 — 2026-12-26
 
 - App de Windows com instalador e janela própria: servidor reescrito em Rust, sem precisar de Python.

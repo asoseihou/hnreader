@@ -73,7 +73,7 @@ pub fn watch() {
 }
 
 fn unread() -> R<Vec<Row>> {
-    rows(&store::connect()?, "SELECT * FROM news n WHERE NOT EXISTS(SELECT 1 FROM seen s WHERE s.key=n.key AND s.chapter=n.chapter) \
+    rows(&store::connect()?, "SELECT * FROM news n WHERE NOT EXISTS(SELECT 1 FROM seen s WHERE s.key=n.key AND s.chapter IN (n.chapter, 'n:'||substr(n.label,6))) \
                               ORDER BY found DESC, chapter LIMIT 60", [])
 }
 pub fn status() -> R<Value> {
@@ -96,6 +96,10 @@ fn novidade_so_depois_da_primeira_vez() {
         assert_eq!(news(), want);
     }
     store::save_progress(&json!({"key": "mal:2", "chapter": "3", "label": "", "lang": "en", "source": "mangadex", "first": 0, "page": 0, "pages": 9})).unwrap();
+    assert!(news().is_empty());
+    check_with(|_, _| Ok(("en".into(), vec![json!({"id": "uuid-4", "n": "4"}).as_object().unwrap().clone()])));
+    assert_eq!(news(), ["uuid-4"]);
+    store::save_progress(&json!({"key": "mal:2", "chapter": "uuid-4", "canon": "n:4", "label": "", "lang": "en", "source": "mangadex", "first": 0, "page": 0, "pages": 9})).unwrap();
     assert!(news().is_empty());
     check_with(|_, _| source("fora do ar"));
     assert_eq!(*STATE.lock().unwrap(), (false, Some("fora do ar".into())));

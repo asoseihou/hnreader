@@ -39,6 +39,7 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
 .card a:hover .cover{border-color:var(--red)}.cover img{width:100%;height:100%;object-fit:cover;min-height:0}
 .card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3;overflow-wrap:anywhere}.card small{display:block;color:var(--dim);margin:2px 0 6px}
 .pager,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}.pager{justify-content:center;margin:30px 0}
+.noimg{display:grid;place-items:center;width:100%;height:100%;min-height:120px;padding:8px;text-align:center;color:var(--dim)}
 
 /* índice */
 .idx{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:28px;align-items:start}
@@ -69,7 +70,7 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
 .block{position:absolute;color:transparent;cursor:pointer;line-height:1.1;white-space:pre}.block span{display:block}.block.v{writing-mode:vertical-rl}
 .block:hover,.show .block,.block.on{background:#fffef8;color:#141413;z-index:2;outline:1px solid var(--red)}.block::selection,.block ::selection{background:#ff715599}
 ::highlight(word){background:#ffb09f;color:#141413}
-#reader.scroll #paper{display:block;overflow-y:auto}#reader.scroll .page{width:min(100%,860px);height:auto;min-height:200px;margin:auto;container-type:normal}#reader.scroll .page img{height:auto}
+#reader.scroll #paper{display:block;overflow-y:auto}#reader.scroll .page{width:min(100%,860px);height:auto;min-height:100vh;margin:auto;container-type:normal}#reader.scroll .page img{height:auto}
 .fail{display:grid;place-items:center;height:100%;min-height:200px;min-width:200px}
 #pop{position:fixed;z-index:9;width:min(370px,94vw);max-height:60vh;overflow:auto;overscroll-behavior:contain;background:var(--bg);border:4px solid var(--ink);padding:14px 16px}
 #pop h3{font-size:30px;line-height:1.1;margin:0}#pop .r{color:var(--redtext)}.entry{border-top:2px solid var(--soft);padding:10px 0;margin-top:10px}.entry ol{margin:6px 0 10px;padding-left:22px}

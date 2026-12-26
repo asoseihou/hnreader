@@ -2,7 +2,7 @@
 
 Catálogo, leitura e estudo de japonês num app de Windows feito em Rust com Tauri.
 
-- **Explorar e Índice:** 60 mil títulos em SQLite, como capa de revista ou lista densa, com busca em inglês, romaji ou japonês.
+- **Explorar e Índice:** 60 mil títulos em SQLite, como capa de revista ou lista densa, com busca em inglês, romaji ou japonês, que tolera erros de digitação.
 - **Ler online:** MangaDex pela API pública, com crédito aos grupos e respeito aos limites. Capítulos oficiais abrem no site da editora.
 - **Achar por imagem:** capa (hash, 5.000 títulos mais populares) ou título em japonês (OCR). Tudo local.
 - **Match e Wrapped:** recomendações por escolhas e retrospectiva da leitura.

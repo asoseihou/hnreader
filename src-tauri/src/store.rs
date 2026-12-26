@@ -22,7 +22,7 @@ pub fn init() -> R<()> {
         "CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY, list TEXT NOT NULL, added REAL NOT NULL);
          CREATE TABLE IF NOT EXISTS progress(key TEXT PRIMARY KEY, chapter TEXT NOT NULL, label TEXT NOT NULL,
             lang TEXT NOT NULL, source TEXT NOT NULL, page INTEGER NOT NULL, pages INTEGER NOT NULL, updated REAL NOT NULL,
-            n INTEGER, total INTEGER);
+            n INTEGER, total INTEGER, canon TEXT);
          CREATE TABLE IF NOT EXISTS seen(key TEXT, chapter TEXT, page INTEGER, day TEXT,
             PRIMARY KEY(key, chapter, page)) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS finished(key TEXT, chapter TEXT, day TEXT, PRIMARY KEY(key, chapter)) WITHOUT ROWID;
@@ -41,6 +41,9 @@ pub fn init() -> R<()> {
         if !have.iter().any(|h| h == col) {
             con.execute(&format!("ALTER TABLE progress ADD COLUMN {col} INTEGER"), [])?;
         }
+    }
+    if !have.iter().any(|h| h == "canon") {
+        con.execute("ALTER TABLE progress ADD COLUMN canon TEXT", [])?;
     }
     Ok(())
 }
@@ -79,15 +82,25 @@ pub fn save_progress(d: &Value) -> R<()> {
         || n.is_some_and(|n| n < 1 || n > total.unwrap()) {
         return bad("Progresso inválido");
     }
+    // o mesmo capítulo em outro idioma ou grupo tem outro id, mas o mesmo número ("n:147")
+    let canon = d.get("canon").and_then(Value::as_str).filter(|c| c.starts_with("n:") && c.len() <= 120);
+    let mark = canon.unwrap_or(&chapter);
     let mut con = connect()?;
     let tx = con.transaction()?;
-    tx.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total) VALUES(?,?,?,?,?,?,?,?,?,?)",
-        params![key, chapter, text(d, "label", 200)?, text(d, "lang", 10)?, text(d, "source", 30)?, page, pages, now(), n, total])?;
+    if canon.is_some() {
+        // leituras antigas, guardadas pelo id, passam para o número: reler não conta de novo
+        for t in ["seen", "finished"] {
+            tx.execute(&format!("UPDATE OR IGNORE {t} SET chapter=? WHERE key=? AND chapter=?"), params![mark, key, chapter])?;
+            tx.execute(&format!("DELETE FROM {t} WHERE key=? AND chapter=?"), params![key, chapter])?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total,canon) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        params![key, chapter, text(d, "label", 200)?, text(d, "lang", 10)?, text(d, "source", 30)?, page, pages, now(), n, total, canon])?;
     for p in first..=page {
-        tx.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))", params![key, chapter, p])?;
+        tx.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))", params![key, mark, p])?;
     }
     if page == pages - 1 {
-        tx.execute("INSERT OR IGNORE INTO finished VALUES(?,?,date('now','localtime'))", params![key, chapter])?;
+        tx.execute("INSERT OR IGNORE INTO finished VALUES(?,?,date('now','localtime'))", params![key, mark])?;
     }
     Ok(tx.commit()?)
 }
@@ -207,6 +220,23 @@ mod tests {
         set_list(2, "lendo").unwrap();
         assert_eq!(library().unwrap()[0]["label"], "Cap. 1");
         assert!(set_list(2, "outra").is_err());
+    }
+
+    #[test]
+    fn mesmo_capitulo_em_outra_edicao_conta_uma_vez() {
+        init().unwrap();
+        for p in 0..3 {
+            save_progress(&at(p)).unwrap(); // leitura antiga, só com o id
+        }
+        let mut d = at(0);
+        d["canon"] = json!("n:1");
+        save_progress(&d).unwrap();
+        let want = json!({"seen": {"n:1": 3}, "done": ["n:1"]});
+        assert_eq!(chapters_read("mal:2").unwrap(), want);
+        d["chapter"] = json!("outro-idioma");
+        save_progress(&d).unwrap();
+        assert_eq!(chapters_read("mal:2").unwrap(), want);
+        assert_eq!(progress("mal:2").unwrap().unwrap()["canon"], "n:1");
     }
 
     #[test]
