@@ -1,5 +1,5 @@
 //! Servidor usado pela janela do app e, quando ligado, pelos celulares da casa.
-use crate::{backup, catalog, dex, finder, lan, local, news, store, taste, util::*, words};
+use crate::{backup, catalog, dex, finder, lan, local, news, sources::{self, Source}, store, taste, util::*, words};
 use axum::{body::{to_bytes, Body}, extract::{ConnectInfo, Request}, http::{header, HeaderMap, Method, StatusCode}, response::Response, Router};
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpListener};
@@ -54,9 +54,10 @@ async fn answer(from: SocketAddr, me: SocketAddr, lan: bool, r: Request) -> Resp
     let r = process(from, me, lan, r).await.unwrap_or_else(|e| {
         let code = match e {
             E::Bad(_) => 400,
-            E::NotFound => 404,
+            E::NotFound | E::Missing(_) => 404,
             E::Forbidden => 403,
             E::Source(_) => 502,
+            E::Unavailable(_) => 503,
             E::Internal(_) => 500,
         };
         Reply::error(code, &e.to_string())
@@ -142,8 +143,9 @@ fn enter(method: &Method, path: &str, q: &Query) -> R<Reply> {
     Ok(Reply { code: 401, ..Reply::new(page.into(), "text/html; charset=utf-8", "no-store") })
 }
 
-fn known(source: &str) -> R<()> {
-    if source == dex::ID { Ok(()) } else { bad(&format!("Fonte não instalada: {source}")) }
+/// Valida o nome da fonte vindo do navegador; fonte desconhecida vira 404.
+fn known(source: &str) -> R<Source> {
+    Source::parse(source)
 }
 
 pub fn editions(id: i64) -> R<Value> {
@@ -199,13 +201,24 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         "/app.css" => return screen!("app.css", "text/css"),
         "/entrar" => return Ok(Reply::go("/")),
         "/capa" => {
-            let b = catalog::cover(q.int("id")?, q.or("g") == "1")?;
+            let b = if q.or("source").is_empty() {
+                catalog::cover(q.int("id")?, q.or("g") == "1")?
+            } else {
+                let s = known(q.or("source"))?;
+                if s == Source::MangaDex {
+                    catalog::cover(q.int("id")?, q.or("g") == "1")?
+                } else {
+                    sources::cover(s, q.need("id")?)?
+                }
+            };
             let kind = image_type(&b).unwrap_or("image/jpeg");
-            return Ok(Reply::new(b, kind, "private, max-age=604800"));
+            return Ok(Reply::new(b, kind, "private, max-age=86400"));
         }
         "/page" => {
-            known(q.need("source")?)?;
-            let b = dex::image(q.need("chapter")?, q.int("n")?)?;
+            let s = known(q.need("source")?)?;
+            let chapter = q.need("chapter")?;
+            let n = q.int("n")?;
+            let b = if s == Source::MangaDex { dex::image(chapter, n)? } else { sources::image(s, chapter, n)? };
             let kind = image_type(&b).ok_or(E::Source("A fonte não devolveu uma imagem.".into()))?;
             return Ok(Reply::new(b, kind, "private, max-age=86400"));
         }
@@ -221,9 +234,19 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         }
         "/api/facets" => return Ok(Reply { cache: "max-age=3600", ..catalog::facets()?.into() }),
         "/api/search" => {
-            let genres: Vec<String> = q.0.iter().filter(|x| x.0 == "genre").map(|x| x.1.clone()).collect();
-            let page = if q.or("page").is_empty() { 0 } else { q.int("page")? };
-            catalog::search(q.or("q"), q.or("type"), q.or("status"), &genres, q.or("order"), page)?
+            let src = q.or("source");
+            if src == "externas" || src == "all" {
+                sources::aggregate_search(q.or("q"))?
+            } else if !src.is_empty() && src != dex::ID {
+                let s = known(src)?;
+                let rows = sources::search(s, q.or("q"))?;
+                let total = rows.len();
+                json!({"total": total, "page": 0, "size": total, "rows": rows})
+            } else {
+                let genres: Vec<String> = q.0.iter().filter(|x| x.0 == "genre").map(|x| x.1.clone()).collect();
+                let page = if q.or("page").is_empty() { 0 } else { q.int("page")? };
+                catalog::search(q.or("q"), q.or("type"), q.or("status"), &genres, q.or("order"), page)?
+            }
         }
         "/api/match" => json!(taste::pairs()?),
         "/api/wrapped" => taste::wrapped(q.need("period")?)?,
@@ -239,22 +262,59 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
             here(lan)?;
             lan::status()?
         }
-        "/api/sources" => json!({dex::ID: dex::NAME}),
+        "/api/sources" => sources::names(),
         "/api/manga" => details(q.int("id")?)?,
+        "/api/ext" => {
+            let s = known(q.need("source")?)?;
+            let id = q.need("id")?;
+            let mut v = sources::detail(s, id)?;
+            let key = format!("ext:{}:{}", s.id(), id);
+            if let Some(o) = v.as_object_mut() {
+                o.insert("progress".into(), json!(store::progress(&key)?));
+            }
+            v
+        }
         "/api/editions" => {
-            known(q.need("source")?)?;
-            editions(q.int("id")?)?
+            let s = known(q.need("source")?)?;
+            let id = q.int("id")?;
+            if s == Source::MangaDex { editions(id)? } else { sources::editions(s, id)? }
         }
         "/api/chapters" => {
-            known(q.need("source")?)?;
-            json!(chapter_list(q.need("ref")?, q.need("lang")?, q.or("fill") == "1")?)
+            let s = known(q.need("source")?)?;
+            if s == Source::MangaDex {
+                json!(chapter_list(q.need("ref")?, q.need("lang")?, q.or("fill") == "1")?)
+            } else {
+                sources::proxy_request(s, "chapters", &[("ref", q.need("ref")?), ("lang", q.or("lang"))])?
+            }
+        }
+        "/api/chapters-all" => {
+            let id = q.int("id")?;
+            let preferred = {
+                let s = q.or("source");
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(known(s)?)
+                }
+            };
+            let fill = matches!(q.or("fill"), "" | "1" | "true");
+            sources::merged_chapters(id, preferred.filter(|s| *s != Source::MangaDex), q.or("lang"), fill)?
         }
         "/api/pages" => {
-            known(q.need("source")?)?;
-            json!({"count": dex::page_count(q.need("chapter")?)?})
+            let s = known(q.need("source")?)?;
+            let chapter = q.need("chapter")?;
+            if s == Source::MangaDex {
+                json!({"count": dex::page_count(chapter)?})
+            } else {
+                sources::proxy_request(s, "pages", &[("chapter", chapter)])?
+            }
         }
         "/api/shelf" => json!(catalog::with_titles(store::library()?, |r| Some(num(r, "id")))?),
-        "/api/history" => json!(catalog::with_titles(store::history()?, |r| mal(str(r, "key")))?),
+        "/api/history" => {
+            let mut list = catalog::with_titles(store::history()?, |r| mal(str(r, "key")))?;
+            sources::enrich_history(&mut list);
+            json!(list)
+        }
         "/api/progress" => json!(store::progress(q.need("key")?)?),
         "/api/library" => json!(local::library()?),
         "/api/volume" => local::volume(q.need("v")?)?,
