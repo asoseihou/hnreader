@@ -39,7 +39,9 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
 .card a:hover .cover{border-color:var(--red)}.cover img{width:100%;height:100%;object-fit:cover;min-height:0}
 .card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3;overflow-wrap:anywhere}.card small{display:block;color:var(--dim);margin:2px 0 6px}
 .pager,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}.pager{justify-content:center;margin:30px 0}
-.noimg{display:grid;place-items:center;width:100%;height:100%;min-height:120px;padding:8px;text-align:center;color:var(--dim)}
+.ext-box{border:3px solid var(--ink);padding:14px 16px;margin:24px 0}.ext-box h2{margin:0 0 4px}.ext-box p{margin:0 0 8px}
+.ext-search{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}.ext-search input{flex:1;min-width:200px}
+.noimg{display:grid;place-items:center;width:100%;height:100%;min-height:120px;padding:8px;text-align:center;color:var(--dim);font-size:14px}
 
 /* índice */
 .idx{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:28px;align-items:start}
@@ -105,6 +107,7 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
   .p1,.p3{clip-path:polygon(0 0,100% 0,90% 100%,0 100%);--r:13%;margin-right:-3%}.p2,.p4{clip-path:polygon(10% 0,100% 0,100% 100%,0 100%);--r:10px;margin-left:-3%}.p5{display:none}.pn b{font-size:15px;padding:7px 3px;border-width:2px}
   .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 10px}.cover{border-width:2px}.card strong{font-size:14px}.card small{font-size:13px}
   #filters select{flex:1 1 40%}#q{flex-basis:60%;min-width:0}
+  .ext-search input{flex-basis:100%;min-width:0}.ext-search button{flex:1}
   .idx{grid-template-columns:1fr}.idx aside,.idx .opt{display:none}.idx td{padding:12px 6px}.idx td:first-child{white-space:normal}.idx tr.on td{background:none;color:inherit;border-color:var(--soft)}
   .detail{grid-template-columns:1fr;gap:18px}.detail>div>img{max-width:56%}.chapters{max-height:none}.chapters a{padding:14px 4px}
   .words li{display:block}.words .row{margin:8px 0 0}

@@ -9,6 +9,7 @@ mod http;
 mod lan;
 mod local;
 mod news;
+mod sources;
 mod store;
 mod taste;
 mod util;

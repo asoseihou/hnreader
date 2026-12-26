@@ -69,6 +69,14 @@ fn key_ok(k: &str) -> bool {
     if let Some(id) = k.strip_prefix("mal:") {
         return (1..=9).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
     }
+    if let Some(rest) = k.strip_prefix("ext:") {
+        let Some((source, id)) = rest.split_once(':') else { return false };
+        return (1..=30).contains(&source.len())
+            && source.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            && (1..=300).contains(&id.chars().count())
+            && !id.contains('\n')
+            && !id.contains('\r');
+    }
     k.strip_prefix("local:").is_some_and(|v| (1..=400).contains(&v.chars().count()) && !v.contains('\n'))
 }
 
@@ -82,11 +90,17 @@ pub fn save_progress(d: &Value) -> R<()> {
         || n.is_some_and(|n| n < 1 || n > total.unwrap()) {
         return bad("Progresso inválido");
     }
-    // o mesmo capítulo em outro idioma ou grupo tem outro id, mas o mesmo número ("n:147")
-    let canon = d.get("canon").and_then(Value::as_str).filter(|c| c.starts_with("n:") && c.len() <= 120);
-    let mark = canon.unwrap_or(&chapter);
     let mut con = connect()?;
     let tx = con.transaction()?;
+    // Identidade comum do capítulo entre fontes (ex.: "n:147"); ausente em chamadas antigas.
+    let canon = match d.get("canon") {
+        Some(Value::String(s)) => {
+            let s = cut(s.trim(), 120);
+            (!s.is_empty() && !s.contains('\n') && !s.contains('\r')).then_some(s)
+        }
+        _ => None,
+    };
+    let mark = canon.as_deref().unwrap_or(&chapter);
     if canon.is_some() {
         // leituras antigas, guardadas pelo id, passam para o número: reler não conta de novo
         for t in ["seen", "finished"] {
@@ -220,6 +234,32 @@ mod tests {
         set_list(2, "lendo").unwrap();
         assert_eq!(library().unwrap()[0]["label"], "Cap. 1");
         assert!(set_list(2, "outra").is_err());
+    }
+
+    #[test]
+    fn capitulo_de_outra_fonte_conta_como_o_mesmo() {
+        init().unwrap();
+        let mut a = at(2);
+        a["chapter"] = json!("pill-1");
+        a["canon"] = json!("n:1");
+        a["source"] = json!("mangapill");
+        save_progress(&a).unwrap();
+        let mut b = at(0);
+        b["chapter"] = json!("dex-1");
+        b["canon"] = json!("n:1");
+        b["pages"] = json!(4);
+        b["source"] = json!("mangadex");
+        b["page"] = json!(1);
+        save_progress(&b).unwrap();
+        assert_eq!(chapters_read("mal:2").unwrap(), json!({"seen": {"n:1": 3}, "done": ["n:1"]}));
+        let p = progress("mal:2").unwrap().unwrap();
+        assert_eq!((&p["chapter"], &p["canon"], &p["source"]), (&json!("dex-1"), &json!("n:1"), &json!("mangadex")));
+        assert_eq!(store_count("progress"), 1);
+        assert_eq!(store_count("finished"), 1);
+        assert_eq!(store_count("seen"), 3);
+    }
+    fn store_count(table: &str) -> i64 {
+        connect().unwrap().query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
     }
 
     #[test]

@@ -7,9 +7,13 @@ use std::{path::PathBuf, sync::OnceLock, time::Duration};
 pub enum E {
     Bad(String),
     NotFound,
+    /// Recurso não encontrado, com mensagem específica (ex.: fonte desconhecida).
+    Missing(String),
     Forbidden,
     /// Falha da fonte, com mensagem para o usuário.
     Source(String),
+    /// Serviço local de fontes offline ou pausado pelo disjuntor.
+    Unavailable(String),
     Internal(String),
 }
 pub type R<T> = Result<T, E>;
@@ -24,7 +28,7 @@ pub fn source<T>(m: &str) -> R<T> {
 impl std::fmt::Display for E {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            E::Bad(m) | E::Source(m) => write!(f, "{m}"),
+            E::Bad(m) | E::Source(m) | E::Missing(m) | E::Unavailable(m) => write!(f, "{m}"),
             E::NotFound => write!(f, "Não encontrado"),
             E::Forbidden => write!(f, "Só no computador"),
             E::Internal(m) => write!(f, "Erro interno: {m}"),

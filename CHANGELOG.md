@@ -9,6 +9,7 @@
 - O aviso de capítulo novo some depois da leitura.
 - Na rolagem, o capítulo reabre na página certa mesmo com a internet lenta.
 - "Completar com inglês" vem ligado.
+- Trocar de fonte não muda mais o idioma preferido, e a ficha não mostra mais "null".
 
 ## 1.0.0 — 2026-12-26
 
