@@ -16,3 +16,5 @@ Use apenas conteúdo que você tem direito de acessar e respeite os termos de ca
 - Valide `ref` e `chapter_id`: eles voltam do navegador. Nunca monte uma URL ou caminho com eles sem conferir.
 - Para erros que o usuário deve ler: `from sources import SourceError` e `raise SourceError("mensagem")`.
 - `dex.py` é o exemplo completo; `Throttle` (limite de pedidos) e `Cache` (TTL) podem ser importados dele.
+
+Opcional: `official(ref)` devolve `[{"name": ..., "url": ...}]` com lojas e edições licenciadas. Em `chapters`, um item com `url` abre no site da editora em vez do leitor.

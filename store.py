@@ -1,8 +1,10 @@
 """Dados do usuário. Fica separado do catálogo para que recriar um nunca apague o outro."""
+import json
 import re
 import sqlite3
 import time
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 
 DB = Path(__file__).resolve().parent / "dados" / "usuario.db"
@@ -32,6 +34,9 @@ def init():
                 PRIMARY KEY(key, chapter, page)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS finished(key TEXT, chapter TEXT, day TEXT, PRIMARY KEY(key, chapter)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS source_match(source TEXT, id INTEGER, ref TEXT, checked REAL NOT NULL, PRIMARY KEY(source, id));
+            CREATE TABLE IF NOT EXISTS vocab(term TEXT, reading TEXT, meaning TEXT, sentence TEXT, start INTEGER, end INTEGER,
+                origin TEXT, page INTEGER, img TEXT, box TEXT, times INTEGER, added REAL, anki INTEGER, PRIMARY KEY(term, reading));
+            CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT);
         """)
         have = {r["name"] for r in con.execute("PRAGMA table_info(progress)")}
         for col in {"n", "total"} - have:  # posição do capítulo na lista da fonte
@@ -83,6 +88,58 @@ def chapters_read(key):
     with connect() as con:
         return {"seen": {r["chapter"]: r["c"] for r in con.execute("SELECT chapter, count(*) c FROM seen WHERE key=? GROUP BY chapter", (key,))},
                 "done": [r["chapter"] for r in con.execute("SELECT chapter FROM finished WHERE key=?", (key,))]}
+
+
+# ---------- vocabulário ----------
+def save_word(d):
+    """Guarda a palavra consultada; repetir a consulta só aumenta a contagem e mantém a primeira frase."""
+    text = [str(d[k])[:n] for k, n in (("term", 100), ("reading", 100), ("meaning", 2000), ("sentence", 500))]
+    if not text[0]:
+        raise ValueError("Palavra vazia")
+    box = [int(v) for v in d["box"]][:4]
+    with connect() as con:
+        con.execute("INSERT INTO vocab VALUES(?,?,?,?,?,?,?,?,?,?,1,?,0) ON CONFLICT(term,reading) DO UPDATE SET times=times+1",
+                    (*text, int(d["start"]), int(d["end"]), str(d["id"])[:400], int(d["page"]), str(d["img"])[:400], json.dumps(box), time.time()))
+
+
+def words():
+    with connect() as con:
+        return [{**dict(r), "box": json.loads(r["box"])} for r in con.execute("SELECT * FROM vocab ORDER BY added DESC LIMIT 1000")]
+
+
+def word_done(term, reading):
+    with connect() as con:
+        con.execute("UPDATE vocab SET anki=1 WHERE term=? AND reading=?", (term, reading))
+
+
+def drop_word(term, reading):
+    with connect() as con:
+        con.execute("DELETE FROM vocab WHERE term=? AND reading=?", (term, reading))
+
+
+# ---------- meta diária ----------
+def set_goal(pages):
+    pages = int(pages)
+    if not 0 <= pages <= 2000:
+        raise ValueError("Meta entre 0 e 2000 páginas")
+    with connect() as con:
+        con.execute("INSERT OR REPLACE INTO setting VALUES('goal',?)", (str(pages),))
+
+
+def today(day=None):
+    """Páginas novas de hoje e dias seguidos com a meta cumprida; hoje só conta depois de cumprida."""
+    day = day or date.today()
+    with connect() as con:
+        r = con.execute("SELECT value FROM setting WHERE name='goal'").fetchone()
+        goal = int(r["value"]) if r else 0
+        per_day = {r["day"]: r["n"] for r in con.execute("SELECT day, count(*) n FROM seen GROUP BY day")}
+    pages, streak = per_day.get(day.isoformat(), 0), 0
+    if goal:
+        d = day if pages >= goal else day - timedelta(days=1)
+        while per_day.get(d.isoformat(), 0) >= goal:
+            streak += 1
+            d -= timedelta(days=1)
+    return {"goal": goal, "pages": pages, "streak": streak}
 
 
 def match(source, mal_id, find):

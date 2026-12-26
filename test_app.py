@@ -1,4 +1,5 @@
 """Rode: .venv\\Scripts\\python -X utf8 -m unittest"""
+import sqlite3
 import tempfile
 import threading
 import time
@@ -12,10 +13,12 @@ from unittest import mock
 from PIL import Image
 
 import app
+import backup
 import catalog
 import dex
 import finder
 import lan
+import news
 import sources
 import store
 import taste
@@ -82,6 +85,12 @@ class Fontes(unittest.TestCase):
             with mock.patch.object(dex, "api", lambda *_: {"data": data}):
                 self.assertEqual(dex.find(7, ["X"]), want)
 
+    def test_completa_lacunas_sem_repetir(self):
+        def c(n, lang, url=None):
+            return {"id": n + lang, "n": n, **({"url": url} if url else {})}
+        r = sources.merge([c("1", "pt"), c("3", "pt", "https://x")], [c("1", "en"), c("2", "en"), c("3", "en"), c("10", "en", "https://y")])
+        self.assertEqual([x["id"] for x in r], ["1pt", "2en", "3en", "10en"])
+
     def test_cache_faz_um_so_pedido(self):
         calls, cache = [], dex.Cache(60, 5)
         def load():
@@ -108,6 +117,7 @@ class Dados(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         store.init()
+        news.init()
 
     def test_progresso_e_estante(self):
         store.save_progress("mal:2", "c", "Cap. 1", "en", "mangadex", 2, 3, 10)
@@ -148,6 +158,59 @@ class Dados(unittest.TestCase):
         self.assertEqual(taste.wrapped("mes", date(2026, 2, 15))["pages"], 1)
         store.save_progress("mal:2", "z", "", "en", "", 0, 1, 2)
         self.assertEqual(taste.wrapped("tudo")["finished"], 1)
+
+    def test_meta_e_sequencia(self):
+        store.set_goal(2)
+        with store.connect() as con:
+            for day, n in (("2026-03-01", 2), ("2026-03-02", 3), ("2026-03-03", 1)):
+                con.executemany("INSERT INTO seen VALUES('mal:2',?,?,?)", [(day, p, day) for p in range(n)])
+        self.assertEqual(store.today(date(2026, 3, 3)), {"goal": 2, "pages": 1, "streak": 2})  # hoje ainda dá tempo
+        self.assertEqual(store.today(date(2026, 3, 2))["streak"], 2)
+        self.assertEqual(store.today(date(2026, 3, 5))["streak"], 0)
+
+    def test_novidade_so_depois_da_primeira_vez(self):
+        def ch(*ids):
+            return [{"id": i, "n": i} for i in ids]
+        store.set_list(2, "lendo")
+        for ids, want in ((("1", "2"), []), (("1",), []), (("1", "2", "3"), ["3"]), (("1", "2", "3"), ["3"])):
+            news.check(lambda *_: ("mangadex", "en", ch(*ids)))
+            self.assertEqual([r["chapter"] for r in news.unread()], want)
+        store.save_progress("mal:2", "3", "", "en", "mangadex", 0, 0, 9)
+        self.assertEqual(news.unread(), [])
+        def fail(*_):
+            raise sources.SourceError("fora do ar")
+        news.check(fail)
+        self.assertEqual((news.state["running"], news.state["error"]), (False, "fora do ar"))
+
+    def test_vocabulario(self):
+        w = {"term": "行く", "reading": "いく", "meaning": "1. to go", "sentence": "学校に行く", "start": 3, "end": 5,
+             "id": "S/v1", "page": 1, "img": "1.png", "box": [1, 2, 3, 4]}
+        store.save_word(w)
+        store.save_word({**w, "sentence": "outra"})
+        store.word_done("行く", "いく")
+        [r] = store.words()
+        self.assertEqual((r["times"], r["sentence"], r["anki"], r["box"]), (2, "学校に行く", 1, [1, 2, 3, 4]))
+        store.drop_word("行く", "いく")
+        self.assertEqual(store.words(), [])
+
+    def test_backup_e_restauracao(self):
+        store.set_list(2, "lendo")
+        backup.daily()
+        data = backup.export()
+        store.set_list(2, "")
+        store.set_list(3, "lido")
+        backup.restore(data)
+        self.assertEqual([r["id"] for r in store.library()], [2])
+        self.assertTrue(list(backup.folder().glob("antes-de-restaurar-*")))
+        other = Path(self.tmp.name) / "x.db"
+        con = sqlite3.connect(other)
+        con.execute("CREATE TABLE a(b)")
+        con.commit()
+        con.close()
+        for bad in (b"lixo" * 500, other.read_bytes()):
+            with self.assertRaises(ValueError):
+                backup.restore(bad)
+        self.assertEqual([r["id"] for r in store.library()], [2])
 
     def test_match(self):
         ps = taste.pairs()
@@ -226,7 +289,9 @@ class Celular(unittest.TestCase):
         self.assertIn("HttpOnly", r.headers["Set-Cookie"])
         self.assertEqual(self.ask("/api/facets", Cookie=cookie).status, 200)
         # o celular não controla o próprio acesso, e outro site não usa o cookie dele
-        self.assertEqual(self.ask("/api/celular", Cookie=cookie).status, 403)
+        for path in ("/api/celular", "/api/backup", "/backup"):
+            self.assertEqual(self.ask(path, Cookie=cookie).status, 403)
+        self.assertEqual(self.ask("/api/restore", b"x", Cookie=cookie, **{"Content-Type": "application/octet-stream"}).status, 403)
         self.assertEqual(self.ask("/api/celular", b'{"on":true}', Cookie=cookie, **{"Content-Type": "application/json"}).status, 403)
         self.assertEqual(self.ask("/api/facets", Cookie=cookie, Origin="http://mau.example").status, 403)
         self.assertEqual(self.ask("/api/facets", Cookie=cookie, Host="mau.example").status, 403)

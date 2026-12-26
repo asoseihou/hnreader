@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 0.4.0 — 2026-12-26
+
+- Aviso de capítulos novos dos títulos em Lendo.
+- Backup diário, exportar e restaurar.
+- Palavras: caderno do que foi consultado no dicionário, com envio ao Anki.
+- Meta diária de leitura com dias seguidos.
+- Completar com inglês os capítulos que faltam no idioma escolhido.
+- Capítulos oficiais e lojas com licença, com link para o site da editora.
+
 ## 0.3.0 — 2026-12-26
 
 - Visual Página de revista em todas as telas, no computador e no celular.

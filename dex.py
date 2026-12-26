@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 
 import urllib3
 
-from sources import SourceError, image_type
+from sources import SourceError, chapter_order, image_type
 
 NAME = "MangaDex"
 API = "https://api.mangadex.org"
@@ -131,17 +131,19 @@ def chapters(dex_id, lang):
 
 
 def load_chapters(dex_id, lang):
-    out, seen, offset = [], set(), 0
+    out, seen, offset, official = [], set(), 0, {}
     while offset < 10_000:  # teto de paginação da API
         r = api(f"/manga/{dex_id}/feed", [
             ("translatedLanguage[]", lang), ("order[volume]", "asc"), ("order[chapter]", "asc"),
-            ("includes[]", "scanlation_group"), ("includeExternalUrl", 0), ("includeEmptyPages", 0),
-            ("includeFuturePublishAt", 0), ("limit", 500), ("offset", offset)])
+            ("includes[]", "scanlation_group"), ("includeFuturePublishAt", 0), ("limit", 500), ("offset", offset)])
         if not r["data"]:
             break
         for c in r["data"]:
             a = c["attributes"]
             n = a["chapter"]
+            if n and str(a.get("externalUrl") or "").startswith("https://"):  # publicado no site da editora
+                official.setdefault(n, {"id": c["id"], "n": n, "title": a["title"] or "", "pages": 0,
+                                        "by": urlsplit(a["externalUrl"]).hostname.removeprefix("www."), "url": a["externalUrl"]})
             if a.get("externalUrl") or a.get("isUnavailable") or not a["pages"] or (n and n in seen):
                 continue
             seen.add(n)
@@ -152,12 +154,18 @@ def load_chapters(dex_id, lang):
         if offset >= r["total"]:
             break
 
-    def order(c):
-        try:
-            return float(c["n"])
-        except (TypeError, ValueError):
-            return float("inf")
-    return sorted(out, key=order)
+    return sorted(out + [c for n, c in official.items() if n not in seen], key=chapter_order)
+
+
+def official(dex_id):
+    """Onde comprar ou ler com licença, segundo a ficha do MangaDex."""
+    check(dex_id, UUID)
+    a = mangas.get(dex_id, lambda: api("/manga/" + dex_id)["data"]["attributes"])
+    links = a.get("links") or {}
+    if links.get("bw"):
+        links = {**links, "bw": "https://bookwalker.jp/" + links["bw"]}
+    names = {"raw": "Edição original", "engtl": "Edição em inglês", "bw": "BookWalker", "ebj": "eBookJapan", "amz": "Amazon"}
+    return [{"name": v, "url": links[k]} for k, v in names.items() if str(links.get(k, "")).startswith(("https://", "http://"))]
 
 
 def server(chapter):

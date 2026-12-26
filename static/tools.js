@@ -1,4 +1,4 @@
-// Telas de Finder, Match, Wrapped e Ler no celular. Usa os utilitários de app.js.
+// Telas de Finder, Match, Wrapped, Palavras, Backup e Ler no celular. Usa os utilitários de app.js.
 const hitCard=(m,sub)=>card(link('m',m.id),nameOf(m),sub,coverOf(m.id,m.cover))
 
 // ---------- achar por imagem ----------
@@ -90,4 +90,37 @@ async function phonePage(signal,_,q,s){
     el('p',{className:'dim',textContent:'O QR code dá acesso ao leitor: não compartilhe a imagem. A conexão não é criptografada, então use só em uma rede sua.'}),
     el('h2',{textContent:'Não abriu no celular?'}),el('p',{},'O Firewall do Windows pode estar bloqueando. Se ele perguntar, permita. Se não perguntar, abra o PowerShell como administrador e rode: ',el('code',{textContent:RULE})),
     el('div',{className:'row'},act('Desligar',{on:false}),act('Desconectar todos os celulares',{on:true,reset:true})))
+}
+
+// ---------- palavras ----------
+async function wordsPage(signal){
+  const rows=await api('/api/words',null,signal)
+  const row=w=>{
+    const li=el('li'),anki=el('button',{textContent:w.anki?'No Anki ✓':'+ Anki',disabled:!!w.anki,onclick:async()=>{
+      anki.disabled=true
+      try{await post('/api/anki',{...w,id:w.origin});anki.textContent='No Anki ✓'}catch(e){anki.disabled=false;flash(e.message)}
+    }}),drop=el('button',{textContent:'Apagar',onclick:async()=>{try{await post('/api/words',{term:w.term,reading:w.reading,drop:true});li.remove()}catch(e){flash(e.message)}}})
+    drop.setAttribute('aria-label','Apagar '+w.term)
+    li.append(el('div',{},el('strong',{lang:'ja',textContent:w.term}),' ',el('span',{className:'dim',lang:'ja',textContent:w.reading}),
+        el('p',{lang:'ja'},w.sentence.slice(0,w.start),el('b',{textContent:w.sentence.slice(w.start,w.end)}),w.sentence.slice(w.end)),
+        el('p',{textContent:w.meaning.split('\n').slice(0,2).join('  ')}),
+        el('small',{},el('a',{href:link('local',w.origin),textContent:w.origin}),` · p. ${w.page} · ${w.times===1?'1 consulta':w.times+' consultas'}`)),
+      el('div',{className:'row'},anki,drop));return li}
+  show(signal,el('h1',{textContent:'Palavras'}),el('p',{textContent:rows.length?`${rows.length} ${rows.length===1?'palavra consultada':'palavras consultadas'} no dicionário.`:'Vazio. Toque em uma palavra ao ler um volume de Meus arquivos com OCR, e ela aparece aqui.'}),
+    el('ul',{className:'words'},...rows.map(row)))
+}
+
+// ---------- backup ----------
+async function dataPage(signal){
+  const s=await api('/api/backup',null,signal)
+  const file=el('input',{type:'file',accept:'.db',hidden:true,onchange:async()=>{
+    const f=file.files[0];file.value='';if(!f||!confirm(`Trocar sua estante, progresso e palavras pelos de "${f.name}"? Os dados atuais são copiados antes.`))return
+    try{const r=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f}),v=await r.json();if(!r.ok)throw Error(v.error);flash('Restaurado. Cópia anterior: '+v.saved);route()}catch(e){flash(e.message)}
+  }})
+  show(signal,el('h1',{textContent:'Backup'}),el('p',{textContent:'Ao abrir, o leitor copia uma vez por dia sua estante, progresso, palavras e meta, e guarda as 14 últimas cópias diárias.'}),
+    el('p',{},s.last?`Última cópia: ${s.last}. Pasta: `:'Nenhuma cópia ainda. Pasta: ',el('code',{textContent:s.folder})),
+    el('p',{textContent:'Essas cópias ficam neste computador. Exporte de vez em quando para um pendrive ou outro lugar.'}),
+    el('div',{className:'row'},el('a',{className:'go',href:'/backup',textContent:'Exportar'}),file,el('button',{textContent:'Restaurar de um arquivo',onclick:()=>file.click()})),
+    el('h2',{textContent:'Capítulos novos'}),el('p',{textContent:'Os títulos em Lendo são verificados a cada 6 horas com o leitor aberto. A primeira verificação só memoriza o que já existe.'}),
+    el('button',{textContent:'Verificar agora',onclick:async()=>{try{await post('/api/news',{});flash('Verificando. As novidades aparecem em Explorar.')}catch(e){flash(e.message)}}}))
 }

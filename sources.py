@@ -12,6 +12,24 @@ class SourceError(Exception):
     """Falha da fonte com mensagem para o usuário."""
 
 
+def chapter_order(c):
+    try:
+        return float(c["n"])
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def merge(main, extra):
+    """Preenche os números que faltam em `main` (ou que só existem no site da editora) com os de `extra`."""
+    have = {c["n"] for c in main if not c.get("url")}
+    add = [c for c in extra if c["n"] and c["n"] not in have]
+    # um capítulo legível substitui o link externo do mesmo número
+    legible = {c["n"] for c in add if not c.get("url")}
+    listed = {c["n"] for c in main}
+    return sorted([c for c in main if not (c.get("url") and c["n"] in legible)] +
+                  [c for c in add if not c.get("url") or c["n"] not in listed], key=chapter_order)
+
+
 def image_type(b):
     if b[:3] == b"\xff\xd8\xff":
         return "image/jpeg"

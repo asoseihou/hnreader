@@ -13,6 +13,7 @@ import threading
 import urllib.request
 import webbrowser
 import zipfile
+from datetime import date
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -22,10 +23,12 @@ import unidic_lite
 from natsort import natsorted
 from PIL import Image
 
+import backup
 import catalog
 import covers
 import finder
 import lan
+import news
 import sources
 import store
 import taste
@@ -299,7 +302,27 @@ def editions(mal_id, name):
     if not m:
         raise FileNotFoundError
     ref = store.match(name, mal_id, lambda: src.find(mal_id, [m["title"], m["title_en"], m["title_ja"]]))
-    return {"ref": ref, "langs": src.languages(ref) if ref else []}
+    shops = getattr(src, "official", None)  # opcional no contrato das fontes
+    return {"ref": ref, "langs": src.languages(ref) if ref else [], "official": shops(ref) if ref and shops else []}
+
+
+def chapter_list(name, ref, lang, fill=False):
+    """Com fill, os capítulos que faltam no idioma vêm em inglês."""
+    src = source(name)
+    out = [{**c, "lang": lang} for c in src.chapters(ref, lang)]
+    if fill and lang != "en" and "en" in src.languages(ref):
+        out = sources.merge(out, [{**c, "lang": "en"} for c in src.chapters(ref, "en")])
+    return out
+
+
+def newest(mal_id, lang, name):
+    """Lista atual de capítulos legíveis de um título da estante, para os avisos."""
+    name = name if name in SOURCES else next(iter(SOURCES))
+    ed = editions(mal_id, name)
+    if not ed["langs"]:
+        return name, "", []
+    lang = next((x for x in (lang, "pt-br", "en") if x in ed["langs"]), ed["langs"][0])
+    return name, lang, [c for c in source(name).chapters(ed["ref"], lang) if not c.get("url")]
 
 
 def with_titles(rows, get_id):
@@ -399,6 +422,19 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, taste.pairs())
         elif u.path == "/api/wrapped":
             self.reply(200, taste.wrapped(q["period"]))
+        elif u.path == "/api/news":
+            self.reply(200, {**news.state, "rows": with_titles(news.unread(), lambda r: int(r["key"][4:]))})
+        elif u.path == "/api/today":
+            self.reply(200, store.today())
+        elif u.path == "/api/words":
+            self.reply(200, store.words())
+        elif u.path == "/api/backup":
+            self.only_here()
+            self.reply(200, backup.status())
+        elif u.path == "/backup":
+            self.only_here()
+            self.reply(200, backup.export(), "application/octet-stream",
+                       headers=[("Content-Disposition", f'attachment; filename="leitor-manga-{date.today()}.db"')])
         elif u.path == "/api/covers":
             self.reply(200, finder.status())
         elif u.path == "/entrar":
@@ -416,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/editions":
             self.reply(200, editions(int(q["id"]), q["source"]))
         elif u.path == "/api/chapters":
-            self.reply(200, source(q["source"]).chapters(q["ref"], q["lang"]))
+            self.reply(200, chapter_list(q["source"], q["ref"], q["lang"], q.get("fill") == "1"))
         elif u.path == "/api/pages":
             self.reply(200, {"count": source(q["source"]).page_count(q["chapter"])})
         elif u.path == "/page":
@@ -457,7 +493,16 @@ class Handler(BaseHTTPRequestHandler):
             hits = finder.by_text(text)
         self.reply(200, {"text": text, "hits": with_titles(hits, lambda r: r["id"])})
 
+    def restore(self):
+        self.only_here()
+        n = int(self.headers.get("Content-Length", 0))
+        if not 0 < n <= backup.MAX:
+            raise ValueError("Arquivo vazio ou grande demais.")
+        self.reply(200, {"saved": backup.restore(self.rfile.read(n))})
+
     def post(self):
+        if self.path == "/api/restore" and self.headers.get("Content-Type") == "application/octet-stream":
+            return self.restore()
         if self.path in ("/api/find/cover", "/api/find/text") and self.headers.get("Content-Type", "").startswith("image/"):
             return self.find()
         if self.headers.get("Content-Type") != "application/json":
@@ -468,6 +513,18 @@ class Handler(BaseHTTPRequestHandler):
         d = json.loads(self.rfile.read(n))
         if self.path == "/api/ocr":
             ocr_start(d["id"])
+            self.reply(200, {"ok": True})
+        elif self.path == "/api/news":
+            if d.get("clear"):
+                news.clear()
+            else:
+                threading.Thread(target=news.check, args=(newest,), daemon=True).start()
+            self.reply(200, {"ok": True})
+        elif self.path == "/api/goal":
+            store.set_goal(d["pages"])
+            self.reply(200, store.today())
+        elif self.path == "/api/words":
+            store.drop_word(d["term"], d["reading"]) if d.get("drop") else store.save_word(d)
             self.reply(200, {"ok": True})
         elif self.path == "/api/match":
             self.reply(200, taste.recommend(d["picks"]))
@@ -494,7 +551,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/lookup":
             self.reply(200, lookup(d["text"], int(d["at"])))
         elif self.path == "/api/anki":
-            self.reply(200, {"note": add_note(d)})
+            note = add_note(d)
+            store.word_done(d["term"], d["reading"])
+            self.reply(200, {"note": note})
         else:
             self.reply(404, {"error": "Não encontrado"})
 
@@ -508,6 +567,7 @@ def main():
         print("Preparando o catálogo (só na primeira vez)...")
         catalog.build()
     store.init()
+    news.init()
     url = f"http://127.0.0.1:{PORT}/"
     try:
         server = lan.Server(("127.0.0.1", PORT), Handler)
@@ -516,6 +576,11 @@ def main():
         webbrowser.open(url)
         return
     print("Leitor em", url, "- feche esta janela para encerrar.")
+    try:
+        backup.daily()
+    except (OSError, sqlite3.Error) as e:
+        print("Backup de hoje falhou:", e)
+    threading.Thread(target=news.loop, args=(newest,), daemon=True).start()
     if lan.config()["on"]:
         try:
             lan.start(Handler, PORT)

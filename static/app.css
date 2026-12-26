@@ -85,6 +85,10 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
 .bars{list-style:none;display:flex;gap:clamp(2px,1%,12px);height:280px;padding:0;margin:0}.bars li{flex:1;max-width:90px;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:13px;font-variant-numeric:tabular-nums}.bars span{display:block;background:var(--red);min-height:2px}
 .qr{width:min(300px,80vw);border:4px solid var(--ink);display:block;image-rendering:pixelated}
 
+.goal{border:3px solid var(--ink);padding:12px 16px;margin:14px 0}.goal .prog{margin:8px 0}.goal summary,.tick{cursor:pointer}.goal input[type=number]{width:96px}.goal .row{margin:10px 0 0}
+.tick{display:flex;gap:8px;align-items:center}.tick input{width:20px;height:20px;accent-color:var(--red)}
+.words{list-style:none;padding:0;margin:0;border-top:3px solid var(--ink)}.words li{display:flex;gap:16px;justify-content:space-between;align-items:center;padding:14px 4px;border-bottom:1px solid var(--soft)}.words strong{font-size:26px;line-height:1.2}.words p{margin:2px 0}.words b{color:var(--redtext)}.words .row{flex:none}
+
 @media(max-width:1180px) and (min-width:761px){nav label:first-of-type{margin-left:0}}
 @media(max-width:760px){
   body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}body:has(#reader:not([hidden])){padding:0}
@@ -102,6 +106,7 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
   #filters select{flex:1 1 40%}#q{flex-basis:60%;min-width:0}
   .idx{grid-template-columns:1fr}.idx aside,.idx .opt{display:none}.idx td{padding:12px 6px}.idx td:first-child{white-space:normal}.idx tr.on td{background:none;color:inherit;border-color:var(--soft)}
   .detail{grid-template-columns:1fr;gap:18px}.detail>div>img{max-width:56%}.chapters{max-height:none}.chapters a{padding:14px 4px}
+  .words li{display:block}.words .row{margin:8px 0 0}
   .mt{grid-template-columns:1fr 1fr;gap:14px}.mt>div{grid-column:1/3}.pick strong{font-size:17px}
   .wr{grid-template-columns:minmax(0,1fr);gap:20px}.stats{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.stats h1{grid-column:1/3}.bars{height:200px}.bars li{font-size:11px}
   #bar{gap:6px;padding:6px 10px}#title{flex:1 1 60%;max-width:none;font-size:15px}#bar select{max-width:46vw}#bar select,#bar button,#foot button{min-height:42px}#foot{padding-bottom:calc(7px + env(safe-area-inset-bottom))}#foot button{min-width:52px}#pos{min-width:62px}

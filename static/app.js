@@ -32,7 +32,7 @@ async function post(path,body,keepalive=false){
 // Cada navegação cancela os pedidos da anterior: resposta atrasada nunca pinta a tela nova.
 let nav=new AbortController(),poll
 const link=(...p)=>'#/'+p.map(encodeURIComponent).join('/')
-const pages={'':explore,indice:indexPage,celular:phonePage,m:manga,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,local:readLocal}
+const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,local:readLocal}
 async function route(){
   leave();nav.abort();nav=new AbortController();clearTimeout(poll)
   const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
@@ -87,10 +87,25 @@ async function searchPage(base,q){
 }
 async function explore(signal,_,q){
   const s=await searchPage('#/',q),home=!Object.values(s.f).some(Boolean)
-  const past=home?await api('/api/history',null,signal):[]
-  show(signal,home&&frontPage(past,s.rows),home&&past.length>1&&el('h2',{textContent:'Lendo agora'}),home&&past.length>1&&el('div',{className:'grid'},...past.slice(1,8).map(historyCard)),
+  const [past,news,today]=home?await Promise.all([api('/api/history',null,signal),api('/api/news',null,signal),api('/api/today',null,signal)]):[[]]
+  show(signal,home&&frontPage(past,s.rows),home&&goalBox(today),...(home&&news.rows.length?newsBox(news.rows):[]),home&&past.length>1&&el('h2',{textContent:'Lendo agora'}),home&&past.length>1&&el('div',{className:'grid'},...past.slice(1,8).map(historyCard)),
     home&&el('h2',{textContent:'Para explorar'}),s.form,s.total,
     el('div',{className:'grid'},...s.rows.map(m=>card(link('m',m.id),nameOf(m),[m.type,m.score&&'★ '+m.score].filter(Boolean).join(' · '),coverOf(m.id,m.cover)))),s.pager)
+}
+function goalBox(t){
+  const box=el('section',{className:'goal'}),draw=()=>{
+    const form=el('form',{className:'row',onsubmit:async e=>{e.preventDefault();try{t=await post('/api/goal',{pages:+field.value||0});draw()}catch(x){flash(x.message)}}}),
+      field=el('input',{type:'number',min:0,max:2000,value:t.goal||20,inputMode:'numeric'})
+    field.setAttribute('aria-label','Páginas por dia');form.append(field,'páginas por dia',el('button',{textContent:'Salvar meta'}))
+    const fill=el('i');fill.style.width=Math.min(100,t.pages/(t.goal||1)*100)+'%'
+    if(!t.goal)return box.replaceChildren(el('details',{},el('summary',{textContent:'Definir uma meta diária de leitura'}),form))
+    box.replaceChildren(el('strong',{textContent:t.pages>=t.goal?`Meta de hoje cumprida: ${t.pages} páginas`:`Hoje: ${t.pages} de ${t.goal} páginas`}),el('span',{className:'prog'},fill),
+      el('details',{},el('summary',{textContent:t.streak?`${t.streak} ${t.streak===1?'dia seguido':'dias seguidos'} na meta`:'Mudar meta'}),form))
+  };draw();return box
+}
+function newsBox(rows){
+  return [el('div',{className:'row'},el('h2',{textContent:'Capítulos novos'}),el('button',{textContent:'Limpar avisos',onclick:async()=>{try{await post('/api/news',{clear:true});route()}catch(e){flash(e.message)}}})),
+    el('div',{className:'grid'},...rows.slice(0,14).map(r=>card(link('ler',r.source,r.key.slice(4),r.lang,r.chapter),nameOf(r)||'Fora do catálogo',`${r.label} · ${langName(r.lang)}`,coverOf(r.key.slice(4),r.cover))))]
 }
 function frontPage([p],rows){
   // cinco títulos populares que mudam a cada dia
@@ -137,6 +152,9 @@ async function indexPage(signal,_,q){
 
 // ---------- ficha ----------
 const chapterLabel=c=>(c.n?'Cap. '+c.n:'Único')+(c.title?' · '+c.title:'')
+const out=(href,...kids)=>el('a',{href,target:'_blank',rel:'noopener noreferrer'},...kids)
+const chaptersOf=(source,ref,lang,signal)=>api('/api/chapters',{source,ref,lang,...(prefs.fill?{fill:1}:{})},signal)
+const fillBox=redraw=>{const c=el('input',{type:'checkbox',checked:!!prefs.fill,onchange:()=>{prefs.fill=c.checked;savePrefs();redraw()}});return el('label',{className:'tick'},c,'Completar com inglês')}
 const pickLang=(langs,want)=>[want,prefs.lang,'pt-br','en'].find(l=>langs.includes(l))||langs[0]
 async function manga(signal,[id]){
   const m=await api('/api/manga',{id},signal)
@@ -154,19 +172,19 @@ async function manga(signal,[id]){
       sources??=await api('/api/sources',null,signal)
       if(!sources[source])source=Object.keys(sources)[0]
       const from=()=>Object.keys(sources).length>1?select(sources,source,'Fonte',v=>{prefs.source=source=v;savePrefs();online.replaceChildren(el('p',{textContent:'Procurando capítulos…'}));load()}):null
-      const wanted=source,ed=await api('/api/editions',{id,source},signal)
+      const wanted=source,shops=ed=>ed.official?.length?el('p',{},'Onde comprar ou ler com licença: ',...ed.official.flatMap((o,i)=>[i?' · ':'',out(o.url,o.name)])):null,ed=await api('/api/editions',{id,source},signal)
       if(wanted!==source)return
-      if(!ed.langs.length)return online.replaceChildren(el('div',{className:'row'},from()),el('p',{textContent:`Sem capítulos em ${sources[source]}. Se tiver os arquivos, use Meus arquivos.`}))
+      if(!ed.langs.length)return online.replaceChildren(el('div',{className:'row'},from()),el('p',{textContent:`Sem capítulos em ${sources[source]}. Se tiver os arquivos, use Meus arquivos.`}),...[shops(ed)].filter(Boolean))
       const draw=async lang=>{
-        const list=await api('/api/chapters',{source:wanted,ref:ed.ref,lang},signal),p=m.progress
+        const all=await chaptersOf(wanted,ed.ref,lang,signal),list=all.filter(c=>!c.url),p=m.progress
         if(wanted!==source)return
         const resume=p&&list.find(c=>c.id===p.chapter),done=new Set(m.read.done)
         const pick=select(Object.fromEntries(ed.langs.map(l=>[l,langName(l)])),lang,'Idioma',l=>{prefs.lang=l;savePrefs();draw(l).catch(fail)})
-        online.replaceChildren(el('div',{className:'row'},from(),pick,
+        online.replaceChildren(el('div',{className:'row'},from(),pick,lang!=='en'&&ed.langs.includes('en')?fillBox(()=>draw(lang).catch(fail)):null,
           list.length?el('a',{className:'go',href:link('ler',source,id,lang,(resume||list[0]).id),textContent:resume?`Continuar ${chapterLabel(resume)}, p. ${p.page+1}`:'Começar a ler'}):null),
           ...(p||done.size?[whereBox(p,list,resume,m.read,done)]:[]),
-          el('ul',{className:'chapters'},...list.map(c=>el('li',{},el('a',{href:link('ler',source,id,lang,c.id),className:c===resume?'now':done.has(c.id)?'done':''},el('span',{textContent:chapterLabel(c)}),el('small',{textContent:`${done.has(c.id)?'Lido · ':''}${c.by||'Sem grupo'} · ${c.pages} p.`}))))),
-          list.length?el('p',{textContent:`Capítulos de ${sources[source]}, com crédito aos grupos citados.`}):el('p',{textContent:'Nenhum capítulo legível neste idioma.'}))
+          el('ul',{className:'chapters'},...all.map(c=>el('li',{},c.url?out(c.url,el('span',{textContent:chapterLabel(c)}),el('small',{textContent:`Oficial, abre em ${c.by}`})):el('a',{href:link('ler',source,id,lang,c.id),className:c===resume?'now':done.has(c.id)?'done':''},el('span',{textContent:chapterLabel(c)}),el('small',{textContent:`${done.has(c.id)?'Lido · ':''}${c.lang!==lang?langName(c.lang)+' · ':''}${c.by||'Sem grupo'} · ${c.pages} p.`}))))),
+          list.length?el('p',{textContent:`Capítulos de ${sources[source]}, com crédito aos grupos citados.`}):el('p',{textContent:'Nenhum capítulo legível neste idioma.'}),...[shops(ed)].filter(Boolean))
       }
       await draw(pickLang(ed.langs,m.progress?.lang))
     }catch(e){fail(e)}
@@ -224,7 +242,7 @@ async function readOnline(signal,[source,id,lang,chapter]){
   start({title:'Carregando…',back:link('m',id)})
   sources??=await api('/api/sources',null,signal)
   const ed=await api('/api/editions',{id,source},signal)
-  const [m,list,info]=await Promise.all([api('/api/manga',{id},signal),api('/api/chapters',{source,ref:ed.ref,lang},signal),api('/api/pages',{source,chapter},signal)])
+  const [m,list,info]=await Promise.all([api('/api/manga',{id},signal),chaptersOf(source,ed.ref,lang,signal).then(l=>l.filter(c=>!c.url)),api('/api/pages',{source,chapter},signal)])
   if(signal.aborted)return
   const i=list.findIndex(c=>c.id===chapter),c=list[i]
   open({key:'mal:'+id,source,chapter,lang,label:c?chapterLabel(c):'Capítulo',title:nameOf(m)+` (${[c?.by,sources[source]].filter(Boolean).join(', ')})`,back:link('m',id),
@@ -348,13 +366,17 @@ async function word(e,d,b,p){
   const pop=$('pop')
   pop.replaceChildren(el('h3',{textContent:r.term,lang:'ja'}))
   if(!r.entries.length)pop.append(el('p',{textContent:'Não está no dicionário.'}))
+  const note=x=>{const gloss=x.senses.slice(0,5).map(s=>s.gloss.join('; '))
+    return {id,img:p.img,page:pages.indexOf(p)+1,box:b.box,sentence:text,start:r.start,end:r.end,
+      term:x.kanji.includes(r.term)||x.kana.includes(r.term)?r.term:x.kanji[0]||x.kana[0],reading:x.kana[0],meaning:gloss.map((g,i)=>`${i+1}. ${g}`).join('\n')}}
+  // a primeira acepção entra no caderno sozinha; falhar aqui não atrapalha a leitura
+  if(r.entries.length)post('/api/words',note(r.entries[0])).catch(e=>flash('Palavra não guardada: '+e.message))
   for(const x of r.entries){
     const gloss=x.senses.slice(0,5).map(s=>s.gloss.join('; '))
     const add=el('button',{textContent:'+ Anki',onclick:async()=>{
       add.disabled=true
       try{
-        await post('/api/anki',{id,img:p.img,page:pages.indexOf(p)+1,box:b.box,sentence:text,start:r.start,end:r.end,
-          term:x.kanji.includes(r.term)||x.kana.includes(r.term)?r.term:x.kanji[0]||x.kana[0],reading:x.kana[0],meaning:gloss.map((g,i)=>`${i+1}. ${g}`).join('\n')})
+        await post('/api/anki',note(x))
         add.textContent='No Anki ✓'
       }catch(err){add.disabled=false;flash(err.message)}
     }})
@@ -417,7 +439,7 @@ $('paper').addEventListener('touchend',e=>{
 })
 document.addEventListener('click',e=>{if(!e.target.closest('#pop,.block'))closePop();if(!e.target.closest('#nav')){$('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')}})
 $('more').onclick=()=>$('more').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
-$('phone').hidden=!['127.0.0.1','localhost'].includes(location.hostname)
+document.querySelectorAll('.pc').forEach(a=>a.hidden=!['127.0.0.1','localhost'].includes(location.hostname))
 document.addEventListener('keydown',e=>{
   if(!book||e.ctrlKey||e.altKey||e.metaKey||e.target.closest('select,input'))return
   if(e.key==='ArrowLeft')turn(1);else if(e.key==='ArrowRight')turn(-1)
