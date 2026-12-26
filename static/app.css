@@ -1,0 +1,49 @@
+:root{color-scheme:dark;--bg:#171716;--panel:#252523;--line:#454540;--text:#f5f3ec;--dim:#b8b5ab;--red:#ff7155}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI","Yu Gothic UI",sans-serif}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--red)}button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:var(--red);color:#1b1b19}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+main{max-width:1240px;margin:auto;padding:24px 20px}
+h1{margin:0 0 4px}h2{margin:32px 0 12px}
+main p{color:var(--dim)}code{background:var(--panel);padding:2px 6px;border-radius:5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:20px}
+.cover{display:grid;place-items:center;width:100%;aspect-ratio:.7;padding:0;overflow:hidden}
+.card img{width:100%;height:100%;object-fit:cover}
+.card strong,.card small{display:block;overflow-wrap:anywhere}.card small{color:var(--dim);margin-bottom:6px}
+#bar select{max-width:200px;padding:6px 8px}
+#bar{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+#title{margin-right:auto}#pos{color:var(--dim);min-width:70px;text-align:center}
+#paper{display:flex;flex-direction:row-reverse;justify-content:center;flex:1;min-height:0}
+#reader{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.page{position:relative;flex:none;height:100%;container-type:size}
+.page img{display:block;width:100%;height:100%;user-select:none}
+.block{position:absolute;color:transparent;cursor:pointer;line-height:1.1;white-space:pre}
+.block span{display:block}
+.block.v{writing-mode:vertical-rl}
+.block:hover,.show .block,.block.on{background:#fffef8;color:#141413;z-index:2;outline:1px solid var(--red)}
+.block::selection,.block ::selection{background:#ff715599}
+::highlight(word){background:#ffb09f;color:#141413}
+#pop{position:fixed;z-index:9;width:min(370px,94vw);max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 12px 40px #000a}
+#pop h3{font-size:25px;margin:0}#pop .r{color:var(--red)}
+.entry{border-top:1px solid var(--line);padding:10px 0;margin-top:10px}.entry ol{margin:6px 0 10px;padding-left:22px}
+#flash{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:#1b1b19;padding:10px 18px;border-radius:20px;z-index:20}
+nav{display:flex;gap:6px;flex-wrap:wrap;max-width:1240px;margin:auto;padding:14px 20px 0}
+nav a{color:var(--dim);text-decoration:none;padding:8px 14px;border-radius:8px}nav a[aria-current]{color:var(--text);background:var(--panel)}
+a{color:var(--red)}
+input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 11px;max-width:100%}
+#filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}#q{flex:1;min-width:220px}
+.pager{display:flex;gap:14px;justify-content:center;align-items:center;margin:28px 0}
+.card a{display:block;color:inherit;text-decoration:none}.card .cover{display:grid;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--dim);text-align:center;margin-bottom:8px}
+.card .cover:hover{border-color:var(--red)}
+.detail{display:grid;grid-template-columns:minmax(150px,240px) 1fr;gap:28px}.detail img{width:100%;border-radius:10px}
+.detail .ja{color:var(--dim);font-size:18px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
+.chapters{list-style:none;padding:0;margin:0;max-height:70vh;overflow:auto;border-top:1px solid var(--line)}
+.chapters a{display:flex;gap:12px;justify-content:space-between;padding:10px 6px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.chapters a:hover{background:var(--panel)}.chapters .now{color:var(--red)}.chapters small{color:var(--dim)}
+#reader.scroll #paper{display:block;overflow-y:auto}#reader.scroll .page{width:min(100%,860px);height:auto;min-height:200px;margin:auto;container-type:normal}
+#reader.scroll .page img{height:auto}
+#paper:focus-visible{outline:none}
+.fail{display:grid;place-items:center;height:100%;min-height:200px;min-width:200px}
+@media(max-width:640px){.detail{grid-template-columns:1fr}.detail img{max-width:180px}}

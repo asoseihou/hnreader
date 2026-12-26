@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leitor de mangá</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+<nav id="nav" aria-label="Seções">
+  <a href="#/">Explorar</a><a href="#/estante">Minha estante</a><a href="#/historico">Histórico</a><a href="#/arquivos">Meus arquivos</a>
+</nav>
+<main id="view"></main>
+<section id="reader" hidden>
+  <div id="bar">
+    <a id="back" href="#/">← Voltar</a><strong id="title"></strong>
+    <select id="chapter" aria-label="Capítulo"></select>
+    <select id="mode" aria-label="Modo de leitura">
+      <option value="single">Página única</option><option value="double">Página dupla</option><option value="scroll">Rolagem</option>
+    </select>
+    <button id="shift" title="Corrige o par quando a capa é página única">Deslocar par</button>
+    <button id="show" aria-pressed="false" title="Mostrar todo o texto (T)">Texto</button>
+    <button id="next" aria-label="Avançar">←</button><span id="pos"></span><button id="prev" aria-label="Voltar página">→</button>
+  </div>
+  <div id="paper" tabindex="-1"></div>
+</section>
+<div id="pop" role="dialog" aria-label="Dicionário" hidden></div>
+<div id="flash" role="status" hidden></div>
+</html>
