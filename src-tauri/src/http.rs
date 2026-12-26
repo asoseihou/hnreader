@@ -369,6 +369,7 @@ fn post(path: &str, d: &Value, lan: bool) -> R<Reply> {
             store::set_list(id, &text(d, "list", 20)?)?
         }
         "/api/progress" => store::save_progress(d)?,
+        "/api/read" => store::mark_read(d)?,
         "/api/lookup" => return Ok(words::lookup(&text(d, "text", 5000)?, usize::try_from(int(d, "at")?).map_err(|_| E::Bad("Posição inválida".into()))?)?.into()),
         "/api/anki" => {
             let note = words::add_note(d)?;

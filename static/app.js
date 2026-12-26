@@ -240,7 +240,16 @@ async function manga(signal,[id]){
       for(const c of list){if(done.has(c.id))done.add(c.canon)}
       const isDone=c=>done.has(c.canon)||done.has(c.id)
       const seenSrc=m.read.seen||{},seenOf=c=>seenSrc[c.canon]??seenSrc[c.id]
-      const next=resume||list[0]
+      // capítulo terminado: o botão leva ao seguinte
+      const after=resume&&p.page+1>=p.pages&&list[list.indexOf(resume)+1],next=after||resume||list[0]
+      const until=list.length?select({'':'Já li até…',...(done.size?{0:'Desfazer as marcações'}:{}),...Object.fromEntries(list.map((c,i)=>['c'+(i+1),chapterLabel(c)]))},'','Já li até',async v=>{
+        if(!v)return
+        const n=v==='0'?0:+v.slice(1),c=list[n-1]
+        try{
+          await post('/api/read',{key:'mal:'+id,marks:list.slice(0,n).map(c=>c.canon||c.id),...(c&&{chapter:c.id,label:chapterLabel(c),lang:c.lang||lang,source:c.source,pages:c.pages||0,n,total:list.length})})
+          Object.assign(m,await api('/api/manga',{id},signal));flash(c?`Marcado como lido até ${chapterLabel(c)}`:'Marcações desfeitas');load()
+        }catch(e){if(!signal.aborted)flash(e.message)}
+      }):null
       const none=r.official?.length&&['','pt-br','en'].includes(want)&&!list.some(c=>['pt-br','en'].includes(c.lang))
       const shops=r.official?.length&&!none?el('p',{},'Onde comprar ou ler com licença: ',...r.official.flatMap((o,i)=>[i?' · ':'',out(o.url,o.name)])):null
       const why=Object.entries(r.errors||{}).slice(0,3).map(([s,m])=>`${sources[s]||s}: ${m}`).join(' · ')
@@ -248,7 +257,7 @@ async function manga(signal,[id]){
         el('div',{className:'row'},...r.official.map(o=>{const a=out(o.url,o.name);a.className='go';return a}))):null
       online.replaceChildren(...[officialBox,
         el('div',{className:'row'},from(),pick(),lang!=='en'&&langs.includes('en')?fillBox(load):null,
-          next?el('a',{className:'go',href:link('ler',next.source||source,id,next.lang||lang,next.id),textContent:resume?`Continuar ${chapterLabel(resume)}, p. ${p.page+1}`:'Começar a ler'}):null),
+          next?el('a',{className:'go',href:link('ler',next.source||source,id,next.lang||lang,next.id),textContent:after?`Continuar em ${chapterLabel(after)}`:resume?`Continuar ${chapterLabel(resume)}, p. ${p.page+1}`:'Começar a ler'}):null,until),
         p||done.size?whereBox(p,list,resume,{seen:Object.fromEntries(list.filter(c=>seenOf(c)).map(c=>[c.canon,seenOf(c)]))},done):null,
         all.length?el('ul',{className:'chapters'},...all.map(c=>{
           const isRead=isDone(c)

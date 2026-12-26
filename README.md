@@ -11,7 +11,7 @@ Catálogo, leitura e estudo de japonês num app de Windows feito em Rust com Tau
 - **Ler no celular:** o mesmo leitor no navegador do celular, pelo Wi-Fi de casa. Desligado por padrão; entra por QR code.
 - **Luz:** claro, papel, noite ou igual ao aparelho, com controle de brilho no leitor.
 - **Meus arquivos:** `Série/Volume/` ou `Série/Volume.cbz`, com OCR, dicionário e Anki.
-- **Estante e histórico** com progresso por capítulo.
+- **Estante e histórico** com progresso por capítulo; "Já li até…" marca o que você leu fora do app.
 
 Teclas: `←` avança, `→` volta, `D` página dupla, `T` texto do OCR, `Esc` fecha. No Índice: `↑` `↓` navegam, `Enter` abre, `/` busca. No toque: esquerda avança, direita volta, meio mostra os controles.
 

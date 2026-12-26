@@ -114,7 +114,36 @@ pub fn save_progress(d: &Value) -> R<()> {
         tx.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))", params![key, mark, p])?;
     }
     if page == pages - 1 {
-        tx.execute("INSERT OR IGNORE INTO finished VALUES(?,?,date('now','localtime'))", params![key, mark])?;
+        tx.execute("INSERT INTO finished VALUES(?,?,date('now','localtime')) ON CONFLICT(key,chapter) DO UPDATE SET day=excluded.day WHERE day=''", params![key, mark])?;
+    }
+    Ok(tx.commit()?)
+}
+
+/// Marca como lidos os capítulos lidos fora do app. O dia vazio os separa das leituras de verdade:
+/// não contam na meta nem no Wrapped, e uma nova marcação troca a anterior. Lista vazia desmarca.
+pub fn mark_read(d: &Value) -> R<()> {
+    let key = text(d, "key", 500)?;
+    let marks: Option<Vec<&str>> = field(d, "marks")?.as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
+    let Some(marks) = marks.filter(|m| m.len() <= 10_000 && m.iter().all(|c| (1..=400).contains(&c.len()))) else { return bad("Capítulos inválidos") };
+    if !key_ok(&key) {
+        return bad("Título inválido");
+    }
+    let mut con = connect()?;
+    let tx = con.transaction()?;
+    tx.execute("DELETE FROM finished WHERE key=? AND day=''", [&key])?;
+    for m in &marks {
+        tx.execute("INSERT OR IGNORE INTO finished VALUES(?,?,'')", [&key, *m])?;
+    }
+    if let Some(last) = marks.last() {
+        let (n, total, pages) = (int(d, "n")?, int(d, "total")?, int(d, "pages")?.clamp(1, 5000));
+        if n < 1 || n > total {
+            return bad("Progresso inválido");
+        }
+        tx.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total,canon) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            params![key, text(d, "chapter", 400)?, text(d, "label", 200)?, text(d, "lang", 10)?, text(d, "source", 30)?, pages - 1, pages, now(), n, total, last])?;
+    } else {
+        // a posição só fica se for de uma leitura feita aqui
+        tx.execute("DELETE FROM progress WHERE key=?1 AND NOT EXISTS(SELECT 1 FROM seen WHERE key=?1 AND chapter IN (progress.chapter, progress.canon))", [&key])?;
     }
     Ok(tx.commit()?)
 }
@@ -277,6 +306,37 @@ mod tests {
         save_progress(&d).unwrap();
         assert_eq!(chapters_read("mal:2").unwrap(), want);
         assert_eq!(progress("mal:2").unwrap().unwrap()["canon"], "n:1");
+    }
+
+    #[test]
+    fn marca_ate_onde_ja_leu() {
+        init().unwrap();
+        for p in 0..3 {
+            let mut d = at(p);
+            d["canon"] = json!("n:1");
+            save_progress(&d).unwrap();
+        }
+        let until = |n: usize| {
+            let marks: Vec<_> = (1..=n).map(|i| format!("n:{i}")).collect();
+            mark_read(&json!({"key": "mal:2", "marks": marks, "chapter": format!("c{n}"), "label": "x", "lang": "en", "source": "mangadex", "pages": 0, "n": n, "total": 9}))
+        };
+        let done = || chapters_read("mal:2").unwrap()["done"].as_array().unwrap().len();
+        let counted = || connect().unwrap().query_row("SELECT count(*) FROM finished WHERE day<>''", [], |r| r.get::<_, i64>(0)).unwrap();
+        until(5).unwrap();
+        assert_eq!((done(), counted(), store_count("seen")), (5, 1, 3));
+        assert_eq!(progress("mal:2").unwrap().unwrap()["canon"], "n:5");
+        until(3).unwrap(); // corrigir para menos desfaz só as marcações
+        assert_eq!(done(), 3);
+        let mut d = at(2);
+        d["canon"] = json!("n:3");
+        save_progress(&d).unwrap(); // ler de verdade passa a contar
+        assert_eq!((done(), counted()), (3, 2));
+        until(5).unwrap();
+        mark_read(&json!({"key": "mal:2", "marks": []})).unwrap();
+        assert_eq!(done(), 2);
+        assert!(progress("mal:2").unwrap().is_none());
+        assert!(mark_read(&json!({"key": "x:1", "marks": []})).is_err());
+        assert!(mark_read(&json!({"key": "mal:2", "marks": [""]})).is_err());
     }
 
     #[test]

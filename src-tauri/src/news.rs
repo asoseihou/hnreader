@@ -74,6 +74,7 @@ pub fn watch() {
 
 fn unread() -> R<Vec<Row>> {
     rows(&store::connect()?, "SELECT * FROM news n WHERE NOT EXISTS(SELECT 1 FROM seen s WHERE s.key=n.key AND s.chapter IN (n.chapter, 'n:'||substr(n.label,6))) \
+                              AND NOT EXISTS(SELECT 1 FROM finished f WHERE f.key=n.key AND f.chapter IN (n.chapter, 'n:'||substr(n.label,6))) \
                               ORDER BY found DESC, chapter LIMIT 60", [])
 }
 pub fn status() -> R<Value> {

@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 1.2.0 — 2026-12-26
+
+- "Já li até…" na ficha marca de uma vez os capítulos lidos fora do app. Não conta na meta nem no Wrapped, e dá para corrigir ou desfazer.
+- Com o capítulo terminado, o botão Continuar leva ao seguinte.
+
 ## 1.1.0 — 2026-12-26
 
 - A busca aceita erros de digitação: "freieren" acha Frieren.
