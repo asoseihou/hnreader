@@ -78,7 +78,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       go.disabled=false;input.focus()
     }},input,go)
     box.setAttribute('aria-label','Conversa com '+u.nome)
-    box.replaceChildren(el('header',{},el('h2',{textContent:u.nome}),close(()=>box.close())),el('p',{className:'dim',textContent:'Só texto. Cada mensagem some 24 horas depois de enviada. Quem administra o site tem acesso ao banco e consegue ler.'}),log,err,form)
+    box.replaceChildren(el('header',{},el('h2',{textContent:u.nome}),close(()=>box.close())),log,err,form)
     if(!box.open)box.showModal()
     input.focus();poll()
   }

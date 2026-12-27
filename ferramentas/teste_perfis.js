@@ -117,7 +117,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   for (const b of [{ para: bid, texto: '' }, { para: bid, texto: 'x'.repeat(501) }, { para: +id, texto: 'eu' }, { para: 'x', texto: 'a' }]) assert.equal((await send('/api/chat', ana, b)).status, 400);
   assert.equal((await send('/api/chat', ana, { para: 99999, texto: 'a' })).status, 404);
   await send('/api/me', beto, { aparece: false }); assert.equal((await send('/api/chat', dora, { para: bid, texto: 'a' })).status, 404); // escondido
-  assert.equal((await send('/api/chat', beto, { para: +id, texto: 'resposta' })).status, 200); assert.equal((await send('/api/chat', ana, { para: bid, texto: 'ok' })).status, 200);
+  assert.equal((await send('/api/chat', beto, { para: +id, texto: 'Já leu o capítulo? Não, amanhã 進撃 😀' })).status, 200); assert.equal((await talk(ana, bid)).at(-1).texto, 'Já leu o capítulo? Não, amanhã 進撃 😀'); assert.equal((await send('/api/chat', ana, { para: bid, texto: 'ok' })).status, 200);
   assert.ok((await social(ana)).some(u => u.nome === 'Beto')); await send('/api/me', beto, { aparece: true });
   await pg.query("update mensagens set quando = now() - interval '25 hours'"); assert.equal((await talk(ana, bid)).length, 0); assert.equal(await novas(beto), 0);
   await send('/api/chat', ana, { para: bid, texto: 'nova' }); assert.equal((await pg.query('select count(*)::int n from mensagens')).rows[0].n, 1);
