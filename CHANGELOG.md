@@ -3,6 +3,7 @@
 ## 1.3.1 — 2026-12-27
 
 - O botão Notificações fica em vermelho no canto superior direito (no celular, na barra de baixo).
+- Celular: a ficha do mangá não passa mais da largura da tela, e todos os botões têm tamanho de toque, também com o aparelho deitado.
 
 ## 1.3.0 — 2026-12-27
 
