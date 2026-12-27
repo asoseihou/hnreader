@@ -170,7 +170,8 @@ const server = chapter => {
 };
 const pages = async chapter => (await server(chapter)).data.length;
 
-async function image(chapter, n) {
+// eco: a versão comprimida que o próprio MangaDex oferece, cerca de 9 vezes mais leve
+async function image(chapter, n, eco) {
   const s = await server(chapter);
   if (!s.data[n - 1]) throw fail('Página inválida', 400);
   const get = async (folder, file) => {
@@ -188,6 +189,7 @@ async function image(chapter, n) {
     if (!ok) { memory.delete('s:' + chapter); throw fail('Página indisponível.'); }
     return { body, type };
   };
+  if (eco) return get('data-saver', s.dataSaver[n - 1]);
   const full = await get('data', s.data[n - 1]);
   return full.body.length > LIMIT ? get('data-saver', s.dataSaver[n - 1]) : full;
 }

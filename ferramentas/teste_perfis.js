@@ -1,0 +1,128 @@
+// node ferramentas/teste_perfis.js: contas, sessão, sincronização entre aparelhos, privacidade, foto e link das imagens.
+const assert = require('assert'), fs = require('fs'), vm = require('vm'), crypto = require('crypto');
+const { start } = require('./servidor_local');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  process.env.LEITOR_PASSWORD = 'convite-de-teste';
+  const { server, pg, url } = await start({ port: 0 });
+  const form = (path, o, ip = '1.1.1.1') => fetch(url + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip }, body: new URLSearchParams(o) });
+  const jar = r => r.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const create = (nome, senha = 'senha-longa-1', convite = 'convite-de-teste') => form('/api/auth?criar=1', { nome, senha, convite });
+  const get = (path, cookie) => fetch(url + path, { headers: { cookie } });
+  const send = (path, cookie, body) => fetch(url + path, { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  // sem login, nada abre
+  for (const p of ['/app.js', '/social.js', '/api/me', '/api/social', '/api/foto?u=1', '/page?source=mangadex&chapter=x&n=1']) assert.equal((await get(p, '')).status, 401, p);
+  assert.equal((await fetch(url + '/', { redirect: 'manual', headers: { accept: 'text/html' } })).headers.get('location'), '/api/auth');
+
+  // contas
+  assert.equal((await create('Ana', 'senha-longa-1', 'errado')).status, 401);
+  assert.equal((await create('a b')).status, 400);
+  assert.equal((await create('Ana', 'curta')).status, 400);
+  const a = await create('Ana'); assert.equal(a.status, 303);
+  assert.equal((await create('ANA')).status, 409);
+  const ana = jar(a), beto = jar(await create('Beto'));
+  assert.equal((await form('/api/auth', { nome: 'ana', senha: 'senha-longa-1' })).status, 303);
+  assert.equal((await form('/api/auth', { nome: 'ana', senha: 'errada-mesmo' })).status, 401);
+  assert.ok(!JSON.stringify((await pg.query('select * from usuarios')).rows).includes('senha-longa-1'));
+  // sessão adulterada, vencida ou assinada com o convite não entra
+  const [, id, exp, sig] = /leitor_auth=(\d+)\.(\d+)\.(\w+)/.exec(ana);
+  const forge = (key, u, e) => `leitor_auth=${u}.${e}.${crypto.createHmac('sha256', key).update(`leitor:${u}.${e}`).digest('hex')}`;
+  for (const c of [`leitor_auth=${+id + 1}.${exp}.${sig}`, forge('convite-de-teste', id, exp), forge(process.env.DATABASE_URL, id, 1000)]) assert.equal((await get('/api/me', c)).status, 401);
+  // excesso de tentativas
+  let last; for (let i = 0; i < 12; i++) last = (await form('/api/auth', { nome: 'beto', senha: 'chute-' + i }, '2.2.2.' + i)).status;
+  assert.equal(last, 429);
+
+  // cada aparelho é um navegador de mentira rodando static/web.js
+  const code = fs.readFileSync(__dirname + '/../static/web.js', 'utf8');
+  function device(cookie, stored = {}) {
+    const box = new Map(Object.entries(stored)), uid = /leitor_web=(\d+)/.exec(cookie)[1], hide = [];
+    const node = () => ({ append() {} });
+    const w = { console, setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return t; }, clearTimeout, URL, URLSearchParams, Date, JSON, Math, location: { hash: '#/x', origin: url }, route() {},
+      localStorage: { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v), removeItem: k => box.delete(k) },
+      document: { cookie: 'leitor_web=' + uid, visibilityState: 'visible', addEventListener: (n, f) => hide.push(f), head: node(), createElement: node }, addEventListener() {}, offline: false,
+      call: async (path, o = {}) => { if (w.offline) throw Error('sem rede'); const r = await fetch(url + path, { ...o, headers: { ...o.headers, cookie } }), v = await r.json(); if (!r.ok) throw Error(v.error); return v; } };
+    w.window = w; vm.runInNewContext(code, w);
+    assert.ok(!('count' in w) && !('sync' in w), 'web.js não pode criar nomes globais');
+    const data = () => JSON.parse(box.get('leitor_dados:' + uid) || '{}');
+    const readTo = (key, canon, n, pages = 20, title = 'Título') => { for (let i = 0; i < n; i++) w.WEB['POST /api/progress']({ key, canon, chapter: canon, first: i, page: i, pages, title, label: canon, source: 'mangadex', lang: 'en' }); };
+    return { w, box, data, readTo, sync: () => w.WEB.sync(), list: (id, list) => w.WEB['POST /api/list']({ id, list }) };
+  }
+  const old = { list: { 2: { list: 'lendo', added: 100 } }, prog: { 'mal:2': { key: 'mal:2', canon: 'n:1', page: 4, pages: 20, updated: 100, title: 'Berserk' } }, seen: { 'mal:2': { 'n:1': { 0: '2026-01-01', 1: '2026-01-01', 2: '2026-01-02' } } }, done: { 'mal:2': { 'n:0': '' } } };
+  const pc = device(ana, { leitor_dados: JSON.stringify(old) }), cel = device(ana);
+  assert.ok(!pc.box.has('leitor_dados') && pc.box.has('leitor_dados_antigo'));
+  await pc.sync(); await cel.sync();
+  for (const k of ['list', 'prog', 'done', 'seen']) for (const id in old[k]) assert.deepEqual(k === 'list' ? cel.data()[k][id].list : cel.data()[k][id], k === 'list' ? 'lendo' : old[k][id], k);
+  // leitura nos dois ao mesmo tempo, sem rede: soma, e vale a posição mais recente
+  pc.readTo('mal:2', 'n:2', 20); await wait(20); cel.readTo('mal:2', 'n:3', 5);
+  await Promise.all([pc.sync(), cel.sync()]); await pc.sync(); await cel.sync(); await pc.sync();
+  for (const d of [pc, cel]) { const x = d.data(); assert.equal(x.prog['mal:2'].canon, 'n:3'); assert.equal(Object.keys(x.seen['mal:2']['n:2']).length, 20); assert.equal(Object.keys(x.seen['mal:2']['n:3']).length, 5); assert.ok('n:2' in x.done['mal:2'] && 'n:0' in x.done['mal:2']); }
+  // tirar da lista e desmarcar também passam para o outro aparelho, sem voltar
+  await cel.list(2, ''); await cel.sync(); await pc.sync(); await cel.sync();
+  assert.ok(!pc.data().list[2] && !cel.data().list[2]);
+  await pc.list(13, 'quero'); await pc.sync(); await cel.sync(); assert.equal(cel.data().list[13].list, 'quero');
+  await cel.w.WEB['POST /api/read']({ key: 'mal:2', marks: [] }); await cel.sync(); await pc.sync(); assert.ok(!('n:0' in (pc.data().done['mal:2'] || {})));
+  await pc.w.WEB['POST /api/goal']({ pages: 30 }); await pc.sync(); await cel.sync(); assert.equal(cel.data().goal, 30);
+  // sem rede nada se perde
+  cel.w.offline = true; cel.readTo('ext:mangadex:abc', 'n:1', 3, 3, 'Fora do catálogo'); await assert.rejects(cel.sync()); cel.w.offline = false; await cel.sync(); await pc.sync();
+  assert.equal(pc.data().prog['ext:mangadex:abc'].title, 'Fora do catálogo');
+  // parado, não grava de novo
+  const rev = async () => (await pg.query('select rev from usuarios where id = $1', [id])).rows[0].rev, r0 = await rev();
+  await pc.sync(); await cel.sync(); assert.equal(await rev(), r0);
+  // muitos títulos de uma vez
+  const big = device(beto); for (let i = 1; i <= 500; i++) await big.list(i, 'quero'); await big.sync();
+  const big2 = device(beto); await big2.sync(); assert.equal(Object.keys(big2.data().list).length, 500);
+
+  // Social e privacidade
+  const me = async c => (await get('/api/me', c)).json(), social = async c => (await get('/api/social', c)).json();
+  let s = await social(beto); const row = s.find(u => u.nome === 'Ana');
+  assert.equal(row.title, 'Fora do catálogo'); assert.ok(row.visto < 60);
+  const profile = await (await get('/api/perfil?u=' + id, beto)).json();
+  assert.deepEqual(profile.lidos.map(r => r.key), ['ext:mangadex:abc', 'mal:2']);
+  assert.ok(!/n:\d|canon|page|senha|"p"/.test(JSON.stringify(profile)), 'capítulo não aparece para os outros');
+  await send('/api/me', ana, { mostra_online: false }); assert.equal((await social(beto)).find(u => u.nome === 'Ana').visto, null);
+  await send('/api/me', ana, { aparece: false }); assert.ok(!(await social(beto)).some(u => u.nome === 'Ana'));
+  assert.equal((await get('/api/perfil?u=' + id, beto)).status, 404); assert.equal((await get('/api/perfil?u=' + id, ana)).status, 200);
+  await send('/api/me', ana, { aparece: true });
+  assert.equal((await send('/api/me', ana, { icone: 'lua' })).status, 200); assert.equal((await me(ana)).icone, 'lua');
+  assert.equal((await send('/api/me', ana, { icone: '<b>' })).status, 400);
+
+  // foto: só imagem pequena
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  assert.equal((await send('/api/foto', ana, { data: Buffer.from('<svg onload=alert(1)>').toString('base64') })).status, 400);
+  assert.equal((await send('/api/foto', ana, { data: Buffer.concat([Buffer.from(png, 'base64'), Buffer.alloc(50000)]).toString('base64') })).status, 400);
+  const u = await (await send('/api/foto', ana, { data: png })).json(); assert.ok(u.foto_v > 0);
+  const f = await get(`/api/foto?u=${id}&v=${u.foto_v}`, beto); assert.equal(f.headers.get('content-type'), 'image/png'); assert.equal(Buffer.from(await f.arrayBuffer()).toString('base64'), png);
+  assert.equal((await (await send('/api/foto', ana, { data: null })).json()).foto_v, 0); assert.equal((await get('/api/foto?u=' + id, beto)).status, 404);
+  // pedidos malformados
+  for (const b of [{}, { since: 0, rows: [['local:x', 0, {}]] }, { since: 0, rows: [['mal:1', -1, {}]] }, { since: 0, rows: Array(201).fill(['mal:1', 0, {}]) }]) assert.equal((await send('/api/sync', ana, b)).status, 400);
+  // consumo
+  await send('/api/sync', ana, { since: 0, rows: [], uso: [['mangadex', 'cloudflare', 1024000, 10], ['x y', 'vercel', 1, 1]] });
+  assert.deepEqual((await (await get('/api/uso', ana)).json()).map(r => [r.fonte, r.paginas, r.kb_por_pagina]), [['mangadex', 10, 100]]);
+
+  // servidor de imagens: link do site abre; adulterado, vencido ou sem assinatura não
+  process.env.IMG_URL = 'https://img.example'; process.env.IMG_KEY = 'chave-de-teste';
+  const chapter = '0b1c2d3e-0000-4000-8000-000000000001', link = require('../api/_images').link(chapter).img;
+  const worker = (await import('data:text/javascript;base64,' + fs.readFileSync(__dirname + '/../cloudflare/imagens.js').toString('base64'))).default;
+  const real = globalThis.fetch, asked = []; let reply = { baseUrl: 'https://uploads.mangadex.org', chapter: { hash: 'h', data: ['a.png'], dataSaver: ['a.jpg'] } };
+  globalThis.fetch = async u => { asked.push(String(u)); return String(u).includes('/at-home/') ? Response.json(reply) : new Response('img', { headers: { 'content-type': 'image/png' } }); };
+  const ask = (u, env = { IMG_KEY: 'chave-de-teste' }) => worker.fetch(new Request(u), env, { waitUntil() {} });
+  assert.equal(await (await ask(link + '&n=1')).text(), 'img'); assert.equal(asked.at(-1), 'https://uploads.mangadex.org/data/h/a.png');
+  await ask(link + '&n=1&eco=1'); assert.equal(asked.at(-1), 'https://uploads.mangadex.org/data-saver/h/a.jpg'); assert.equal(asked.filter(u => u.includes('at-home')).length, 1);
+  assert.equal((await ask(link + '&n=9')).status, 404); assert.equal((await ask(link + '&n=1', {})).status, 403);
+  assert.equal((await ask(link.replace('000001', '000002') + '&n=1')).status, 403); assert.equal((await ask(link.replace(/e=\d+/, 'e=1000000000') + '&n=1')).status, 403);
+  reply = { ...reply, baseUrl: 'https://outro.example' }; const other = require('../api/_images').link(chapter.replace('01', '09')).img; assert.equal((await ask(other + '&n=1')).status, 502);
+  globalThis.fetch = real;
+
+  // backup volta igual em um banco vazio, e nunca por cima de contas
+  await send('/api/foto', ana, { data: png });
+  const { dump, restore } = require('./backup_banco'), copy = JSON.parse(JSON.stringify(await dump()));
+  await assert.rejects(restore(copy), /já tem contas/);
+  await pg.exec('truncate usuarios, leituras, uso restart identity'); await restore(copy);
+  assert.deepEqual(await dump(), copy); assert.equal((await me(ana)).nome, 'Ana'); assert.equal((await create('Nova')).status, 303);
+
+  // sair
+  const out = await send('/api/sair', ana, {}); assert.ok(out.headers.getSetCookie().every(c => c.includes('Max-Age=0')));
+  server.close(); await pg.close(); console.log('perfis: ok'); process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });

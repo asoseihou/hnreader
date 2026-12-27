@@ -1,0 +1,5 @@
+name = "hnreader-imagens"
+main = "imagens.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# A chave não fica aqui: npx wrangler secret put IMG_KEY

@@ -365,6 +365,16 @@ async function files(signal){
 }
 
 // ---------- leitor ----------
+// No site, o MangaDex vem do servidor de imagens (info.img), na qualidade original; sem ele, vem pela Vercel, na econômica.
+const highRes=img=>prefs.hd??!!img
+function pageList(info,source,chapter){
+  return Array.from({length:info.count},(_,i)=>{
+    const own='/page?'+new URLSearchParams({source,chapter,n:i+1})
+    if(!WEB||source!=='mangadex')return {src:own,blocks:[]}
+    const eco=highRes(info.img)?'':'&eco=1'
+    return info.img?{src:info.img+'&n='+(i+1)+eco,alt:own+'&eco=1',blocks:[]}:{src:own+eco,blocks:[]}
+  })
+}
 let book=null,at=0,saveTimer,dirty=false,watcher
 async function readOnline(signal,[source,id,lang,chapter]){
   start({title:'Carregando…',back:link('m',id)})
@@ -398,7 +408,7 @@ async function readOnline(signal,[source,id,lang,chapter]){
   const idx=canonRow?all.indexOf(canonRow):-1
   open({key:'mal:'+id,source:chosen.source,chapter:chosen.id,lang:chosen.lang,label,canon,
     title:nameOf(m)+` (${[chosen.by,sources?.[chosen.source]||chosen.source].filter(Boolean).join(', ')})`,back:link('m',id),
-    pages:Array.from({length:info.count},(_,n)=>({src:'/page?'+new URLSearchParams({source:chosen.source,chapter:chosen.id,n:n+1}),blocks:[]})),
+    img:info.img,pages:pageList(info,chosen.source,chosen.id),
     list:all.map(x=>[link('ler',x.source,id,x.lang||lang,x.id),chapterLabel(x)]),index:idx,n:idx+1,total:all.length,
     scroll:['Manhwa','Manhua'].includes(m.type)},p)
 }
@@ -411,7 +421,7 @@ async function readExt(signal,[source,id,chapter]){
   if(signal.aborted)return
   const i=list.findIndex(c=>c.id===chapter),c=list[i]
   open({key,source,chapter,lang:c?.lang||'en',label:c?chapterLabel(c):'Capítulo',title:(m.title||id)+` (${[c?.by,sources?.[source]||source].filter(Boolean).join(', ')})`,back:link('ext',source,id),
-    pages:Array.from({length:info.count},(_,n)=>({src:'/page?'+new URLSearchParams({source,chapter,n:n+1}),blocks:[]})),
+    img:info.img,pages:pageList(info,source,chapter),
     list:list.map(x=>[link('ler-ext',source,id,x.id),chapterLabel(x)]),index:i,n:i+1,total:list.length,
     scroll:['Manhwa','Manhua'].includes(m.type)},p)
 }
@@ -425,7 +435,7 @@ async function readLocal(signal,[id]){
 }
 function start(b){
   $('title').textContent=b.title;$('back').href=b.back;$('pos').textContent='';$('paper').replaceChildren(el('p',{textContent:'Abrindo…'}))
-  for(const k of ['chapter','shift','show'])$(k).hidden=true
+  for(const k of ['chapter','shift','show','hd'])$(k).hidden=true
   $('prev').disabled=$('next').disabled=$('seek').disabled=true;chrome()
 }
 function open(b,p){
@@ -434,6 +444,7 @@ function open(b,p){
   book=b;$('title').textContent=b.title
   $('chapter').hidden=!b.list.length;$('chapter').replaceChildren(...b.list.map(([href,t])=>new Option(t,href)));$('chapter').selectedIndex=b.index
   $('show').hidden=!b.pages.some(x=>x.blocks.length)
+  $('hd').hidden=!WEB||b.source!=='mangadex';$('hd').setAttribute('aria-pressed',highRes(b.img))
   if(b.id&&$('show').hidden)flash('Este volume ainda não tem OCR.')
   at=p&&(p.canon&&b.canon?p.canon===b.canon:p.chapter===b.chapter)?Math.min(p.page,b.pages.length-1):0
   layout()
@@ -497,7 +508,9 @@ function render(p,lazy=false){
     page.style.height=h+'px';page.style.width=h*r+'px'
   }
   page.fit=fit;img.onload=fit
-  img.onerror=()=>{const f=el('div',{className:'fail'},el('button',{textContent:'Página falhou. Tentar de novo',onclick:()=>{f.replaceWith(img);img.src=p.src+'&t='+Date.now()}}));img.replaceWith(f)}
+  img.onerror=()=>{
+    if(p.alt&&!img.dataset.alt){img.dataset.alt='1';img.src=p.alt;return} // servidor de imagens fora: vem pela Vercel
+    const f=el('div',{className:'fail'},el('button',{textContent:'Página falhou. Tentar de novo',onclick:()=>{f.replaceWith(img);img.src=p.src+'&t='+Date.now()}}));img.replaceWith(f)}
   img.src=p.src;page.append(img)
   p.blocks.forEach(b=>{
     const [x0,y0,x1,y1]=b.box
@@ -576,6 +589,7 @@ function setMode(m){(prefs.modes??={})[book.key]=m;if(!book.scroll)prefs.mode=m;
 function toggleText(){prefs.show=!prefs.show;savePrefs();textMode()}
 $('next').onclick=()=>turn(1);$('prev').onclick=()=>turn(-1)
 $('show').onclick=toggleText
+$('hd').onclick=()=>{if(book){prefs.hd=!highRes(book.img);savePrefs();route()}}
 $('mode').onchange=()=>{if(book)setMode($('mode').value);$('mode').blur()}
 $('chapter').onchange=()=>{location.hash=$('chapter').value;$('chapter').blur()}
 $('shift').onclick=()=>{(prefs.shift??={})[book.key]=!prefs.shift[book.key];savePrefs();draw()}

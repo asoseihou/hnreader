@@ -1,0 +1,111 @@
+// Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
+const db = require('./_db');
+const catalog = require('./_catalog');
+
+const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
+const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000;
+const KEY = /^(meta|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
+const int = v => Number.isInteger(v) && v >= 0 && v < 2 ** 31;
+
+const kind = b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
+  : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? 'image/jpeg' : b.toString('hex', 0, 8) === '89504e470d0a1a0a' ? 'image/png' : '';
+
+// Título e capa vêm do catálogo; o banco guarda só o identificador.
+function named(rows) {
+  const info = new Map(catalog.many(rows.filter(r => r.key?.startsWith('mal:')).map(r => r.key.slice(4))).map(m => [m.id, m]));
+  return rows.map(r => { const m = r.key?.startsWith('mal:') && info.get(+r.key.slice(4)); return m ? { ...r, title: m.title, title_en: m.title_en, title_ja: m.title_ja, cover: m.cover } : r; });
+}
+const PUBLIC = `u.id, u.nome, u.icone, u.foto_v, case when u.mostra_online then extract(epoch from now() - u.visto)::int end as visto`;
+
+async function sync(me, body) {
+  const rows = body?.rows, since = body?.since;
+  if (!Array.isArray(rows) || rows.length > ROWS || !int(since)) throw db.fail('Pedido inválido.', 400);
+  const seen = new Set();
+  const clean = rows.map(([key, base, doc]) => {
+    if (typeof key !== 'string' || !KEY.test(key) || seen.has(key) || !int(base) || !doc || typeof doc !== 'object' || Array.isArray(doc) || JSON.stringify(doc).length > DOC) throw db.fail('Leitura inválida.', 400);
+    seen.add(key);
+    const at = Number(doc.p?.updated);
+    return { key, base, doc, lido: Number.isFinite(at) && at > 0 ? at : null };
+  });
+  const [account] = await db.query('update usuarios set visto = now(), rev = rev + $2 where id = $1 returning rev', [me, clean.length ? 1 : 0]);
+  if (!account) throw db.fail('Esta conta não existe mais.', 401);
+  // Só grava por cima da versão que este aparelho conhecia; o resto volta para ele juntar.
+  const ok = clean.length ? (await db.query(`insert into leituras(usuario, chave, doc, lido, rev)
+    select $1::int, i.key, i.doc, i.lido, $3::int from jsonb_to_recordset($2::jsonb) as i(key text, base int, doc jsonb, lido float8)
+    where i.base > 0 or (select count(*) from leituras where usuario = $1::int) < ${TITLES}
+    on conflict(usuario, chave) do update set doc = excluded.doc, lido = excluded.lido, rev = excluded.rev
+    where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
+    returning chave`, [me, JSON.stringify(clean), account.rev])).map(r => r.chave) : [];
+  const fresh = await db.query('select chave, rev, doc from leituras where usuario = $1 and rev > $2 and not (chave = any($3::text[])) order by rev', [me, since, ok]);
+  await usage(body.uso);
+  return { rev: account.rev, ok, rows: fresh.map(r => [r.chave, r.rev, r.doc]) };
+}
+
+// O navegador mede o que baixou de cada fonte e manda junto; serve só para acompanhar o consumo.
+async function usage(list) {
+  if (!Array.isArray(list)) return;
+  for (const [source, via, bytes, count] of list.slice(0, 12)) {
+    if (!/^[a-z]{1,20}$/.test(source) || !['vercel', 'cloudflare'].includes(via) || !int(bytes) || !int(count)) continue;
+    await db.query(`insert into uso values(to_char(now(), 'YYYY-MM'), $1, $2, $3, $4) on conflict(mes, fonte, via) do update set bytes = uso.bytes + excluded.bytes, paginas = uso.paginas + excluded.paginas`, [source, via, bytes, count]);
+  }
+}
+
+async function photo(me, body) {
+  let bytes = null;
+  if (body?.data != null) {
+    bytes = typeof body.data === 'string' && body.data.length < PHOTO * 1.4 ? Buffer.from(body.data, 'base64') : Buffer.alloc(0);
+    if (!kind(bytes) || bytes.length > PHOTO) throw db.fail('Use uma imagem PNG, JPEG ou WebP.', 400);
+  }
+  await db.query(`update usuarios set foto = decode($2, 'base64'), foto_v = case when $2::text is null then 0 else (extract(epoch from now())::int) end where id = $1`, [me, bytes && bytes.toString('base64')]);
+}
+
+const self = async me => {
+  const [u] = await db.query('select id, nome, icone, foto_v, aparece, mostra_online from usuarios where id = $1', [me]);
+  if (!u) throw db.fail('Esta conta não existe mais.', 401);
+  return u;
+};
+
+const routes = {
+  'POST /api/sync': (me, q, body) => sync(me, body),
+  'GET /api/me': me => self(me),
+  'POST /api/me': async (me, q, body) => {
+    const b = body || {}, flag = v => typeof v === 'boolean' ? v : null;
+    if (b.icone != null && !ICONS.includes(b.icone)) throw db.fail('Ícone inválido.', 400);
+    await db.query('update usuarios set icone = coalesce($2, icone), aparece = coalesce($3, aparece), mostra_online = coalesce($4, mostra_online) where id = $1', [me, b.icone ?? null, flag(b.aparece), flag(b.mostra_online)]);
+    return self(me);
+  },
+  'POST /api/foto': async (me, q, body) => { await photo(me, body); return self(me); },
+  'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title from usuarios u
+    left join lateral (select chave, doc->'p'->>'title' as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
+    where u.aparece order by u.mostra_online desc, u.visto desc limit 50`)).map(u => ({ ...u, eu: u.id === me }))),
+  'GET /api/perfil': async (me, q) => {
+    const id = /^\d{1,9}$/.test(q.u || '') ? +q.u : 0;
+    const [u] = await db.query(`select ${PUBLIC} from usuarios u where u.id = $1 and (u.aparece or u.id = $2)`, [id, me]);
+    if (!u) throw db.fail('Perfil não encontrado.', 404);
+    // só o mangá: capítulo e página ficam com quem leu
+    const rows = await db.query(`select chave as key, doc->'p'->>'title' as title from leituras where usuario = $1 and lido is not null order by lido desc limit 200`, [id]);
+    return { ...u, lidos: named(rows) };
+  },
+  'GET /api/uso': () => db.query('select mes, fonte, via, bytes::float8 as bytes, paginas, round(bytes / 1024.0 / greatest(paginas, 1))::int as kb_por_pagina from uso order by mes desc, bytes desc limit 200'),
+};
+
+// Devolve false quando a rota não é daqui.
+async function handle(req, res, path, me) {
+  if (path === '/api/foto' && req.method === 'GET') {
+    const id = /^\d{1,9}$/.test(req.query.u || '') ? +req.query.u : 0;
+    const [r] = await db.query(`select encode(foto, 'base64') as foto from usuarios where id = $1 and foto is not null and (aparece or id = $2)`, [id, me]);
+    if (!r) { res.status(404).json({ error: 'Sem foto.' }); return true; }
+    const bytes = Buffer.from(r.foto, 'base64');
+    res.setHeader('Content-Type', kind(bytes));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=2592000, immutable');
+    res.status(200).send(bytes);
+    return true;
+  }
+  const route = routes[`${req.method} ${path}`];
+  if (!route) return false;
+  res.status(200).json(await route(me, req.query, req.body));
+  return true;
+}
+
+module.exports = { handle };

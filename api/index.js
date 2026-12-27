@@ -1,6 +1,8 @@
 const url = require('url');
 const auth = require('./_auth');
 const catalog = require('./_catalog');
+const users = require('./_users');
+const images = require('./_images');
 const dex = require('./_dex');
 const sources = require('./_sources');
 
@@ -154,10 +156,13 @@ module.exports = async function handler(req, res) {
 
   if (pathname === '/api/auth') return auth.login(req, res);
   // O middleware já barra quem não entrou; a função confere de novo.
-  if (!auth.isAuthorized(req)) return res.status(401).json({ error: 'Entre com a senha.' });
+  const me = auth.userOf(req);
+  if (!me) return res.status(401).json({ error: 'Entre na sua conta.' });
   res.setHeader('Cache-Control', 'private, no-cache');
 
   try {
+    if (pathname === '/api/sair' && req.method === 'POST') { auth.logout(res); return res.status(200).json({ ok: true }); }
+    if (await users.handle(req, res, pathname, me)) return;
     switch (pathname) {
       case '/api/sources':
         res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -219,7 +224,7 @@ module.exports = async function handler(req, res) {
         const source = String(q.source || '').trim().toLowerCase();
         const chapter = String(q.chapter || '').trim();
         if (!source || !chapter) return res.status(400).json({ error: 'Falta source e chapter' });
-        if (source === 'mangadex') return res.status(200).json({ count: await dex.pages(chapter) });
+        if (source === 'mangadex') return res.status(200).json({ count: await dex.pages(chapter), ...images.link(chapter) });
         const urls = await sources.pages(source, chapter);
         res.setHeader('Cache-Control', 'private, max-age=3600');
         return res.status(200).json({ count: urls.length });
@@ -264,7 +269,7 @@ module.exports = async function handler(req, res) {
         const n = parseInt(q.n, 10);
         if (!source || !chapter || isNaN(n) || n < 1) return res.status(400).send('Parâmetros inválidos');
         if (source === 'mangadex') {
-          const img = await dex.image(chapter, n);
+          const img = await dex.image(chapter, n, q.eco === '1');
           res.setHeader('Content-Type', img.type);
           res.setHeader('Cache-Control', 'private, max-age=86400');
           return res.status(200).send(img.body);

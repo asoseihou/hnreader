@@ -2,7 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "buildCommand": null,
-  "installCommand": "",
   "outputDirectory": "static",
   "functions": { "api/index.js": { "includeFiles": "api/_catalogo.json.gz", "maxDuration": 30 } },
   "rewrites": [
@@ -22,7 +21,7 @@
     {
       "source": "/",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data: blob: https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
       ]
     }
   ]

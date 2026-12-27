@@ -1,0 +1,14 @@
+{
+  "name": "hnreader-site",
+  "private": true,
+  "scripts": {
+    "dev": "node ferramentas/servidor_local.js",
+    "test": "node ferramentas/teste_avisos.js && node ferramentas/teste_perfis.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}
