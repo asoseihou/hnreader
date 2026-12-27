@@ -101,7 +101,7 @@ if(account){
   function count(k,bytes,n){const v=used.get(k)||[0,0];used.set(k,[v[0]+bytes,v[1]+n])}
   // Consumo por fonte: tamanho do que veio da rede; o que saiu do cache não conta.
   try{new PerformanceObserver(l=>{for(const e of l.getEntries()){
-    if(!e.transferSize)continue
+    if(!e.transferSize||e.responseStatus>=400)continue // página que falhou não conta
     const u=new URL(e.name),own=u.origin===location.origin
     if(own&&u.pathname==='/page')count((u.searchParams.get('source')||'').toLowerCase()+' vercel',e.transferSize,1)
     else if(!own&&u.searchParams.has('c'))count('mangadex cloudflare',e.transferSize,1)
