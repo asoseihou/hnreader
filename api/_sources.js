@@ -226,7 +226,12 @@ async function detailKatana(id) {
   const clean = id.replace(/^\/+/, '').replace(/^manga\//, '');
   const html = await fetchHtml(`https://mangakatana.com/manga/${clean}`, REFERERS.mangakatana);
   const title = unescapeHtml(html.match(/<h1 class="heading">([^<]+)<\/h1>/)?.[1] || clean);
-  const desc = unescapeHtml(html.match(/<div class="summary[^"]*">([\s\S]*?)<\/div>/)?.[1] || '');
+  const descMatch = html.match(/<div class="summary[^"]*">[\s\S]*?<p>([\s\S]*?)<\/p>/i);
+  let desc = descMatch ? unescapeHtml(descMatch[1].replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').trim()) : '';
+  if (!desc) {
+    const meta = html.match(/<meta property="og:description" content="([^"]+)">/i);
+    if (meta) desc = unescapeHtml(meta[1].replace(/^Summary:\s*/i, '').trim());
+  }
   const cover = html.match(/<div class="(?:wrap_img|cover|media)">[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1] || '';
   return {
     source: 'mangakatana', sourceName: 'MangaKatana',

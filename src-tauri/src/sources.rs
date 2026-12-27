@@ -535,10 +535,20 @@ fn scrape_detail_katana(id: &str) -> R<Row> {
     let url = format!("https://mangakatana.com/manga/{}", clean);
     let html = fetch_html(&url, Source::MangaKatana.referer(), &[])?;
     static RE_TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<h1 class="heading">([^<]+)</h1>"#).unwrap());
-    static RE_DESC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<div class="summary[^"]*">([\s\S]*?)</div>"#).unwrap());
+    static RE_DESC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<div class="summary[^"]*">[\s\S]*?<p>([\s\S]*?)</p>"#).unwrap());
+    static RE_META_DESC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta property="og:description" content="([^"]+)">"#).unwrap());
     static RE_COVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<div class="media">[\s\S]*?<img src="([^"]+)""#).unwrap());
     let title = RE_TITLE.captures(&html).and_then(|c| c.get(1)).map(|m| unescape_html(m.as_str())).unwrap_or_else(|| clean.into());
-    let desc = RE_DESC.captures(&html).and_then(|c| c.get(1)).map(|m| unescape_html(m.as_str())).unwrap_or_default();
+    let mut desc = RE_DESC.captures(&html)
+        .and_then(|c| c.get(1))
+        .map(|m| unescape_html(&m.as_str().replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")))
+        .unwrap_or_default();
+    if desc.is_empty() {
+        desc = RE_META_DESC.captures(&html)
+            .and_then(|c| c.get(1))
+            .map(|m| unescape_html(m.as_str().trim_start_matches("Summary:").trim()))
+            .unwrap_or_default();
+    }
     let cover = RE_COVER.captures(&html).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default();
     let mut r = Row::new();
     r.insert("source".into(), Value::String(Source::MangaKatana.id().into()));
