@@ -23,23 +23,37 @@ function authHeaders(h={}){
   const t=localStorage.getItem('leitor_token')||''
   return t?{'Authorization':'Bearer '+t,...h}:h
 }
+const isVercel = !['127.0.0.1', 'localhost', 'tauri.localhost'].includes(location.hostname) || location.hostname.endsWith('vercel.app')
+function checkAuthToken(){
+  if (!isVercel) return true
+  return !!localStorage.getItem('leitor_token')
+}
 function showLock(){
   const s=$('lockscreen');if(!s)return
   s.hidden=false
-  $('lockpass')?.focus()
+  $('nav').hidden=true
+  $('view').hidden=true
+  $('reader').hidden=true
+  setTimeout(()=>$('lockpass')?.focus(),50)
 }
 function hideLock(){
   const s=$('lockscreen');if(s)s.hidden=true
+  $('nav').hidden=false
+  $('view').hidden=false
 }
 async function api(path,params,signal){
   const r=await fetch(path+(params?'?'+new URLSearchParams(params):''),{signal,headers:authHeaders()})
   if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
-  const v=await r.json();if(!r.ok)throw Error(v.error);return v
+  const text=await r.text()
+  let v;try{v=JSON.parse(text)}catch{throw Error(`Resposta inválida do servidor: ${text.slice(0, 100)}`)}
+  if(!r.ok)throw Error(v.error||'Erro na requisição');return v
 }
 async function post(path,body,keepalive=false){
   const r=await fetch(path,{method:'POST',keepalive,headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)})
   if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
-  const v=await r.json();if(!r.ok)throw Error(v.error);return v
+  const text=await r.text()
+  let v;try{v=JSON.parse(text)}catch{throw Error(`Resposta inválida do servidor: ${text.slice(0, 100)}`)}
+  if(!r.ok)throw Error(v.error||'Erro na requisição');return v
 }
 
 // ---------- rotas ----------
@@ -90,10 +104,11 @@ const historyCard=r=>{const x=resumeOf(r);return card(x.href,x.name,(x.local?'':
 // ---------- explorar e índice ----------
 let facets,sources
 async function searchPage(base,q,onlyCatalog=false){
-  facets??=await api('/api/facets')
-  sources??=await api('/api/sources',null,nav.signal)
+  facets??=await api('/api/facets').catch(()=>({types:['Manga','Manhwa','Manhua'],statuses:['Publishing','Finished'],genres:[]}))
+  sources??=await api('/api/sources',null,nav.signal).catch(()=>({mangapill:'MangaPill',weebcentral:'WeebCentral',mangakatana:'MangaKatana',mangabuddy:'MangaBuddy'}))
   const f=Object.fromEntries(['q','source','type','status','order','genre','page'].map(k=>[k,q.get(k)||'']))
   if(onlyCatalog)f.source=''
+  if(isVercel&&!f.source&&!onlyCatalog)f.source='externas'
   const ext=!onlyCatalog&&!!f.source
   const go=change=>{const n=Object.entries({...f,page:'',...change}).filter(([,v])=>v);location.hash=base+(n.length?'?'+new URLSearchParams(n):'')}
   const input=el('input',{id:'q',type:'search',placeholder:ext?`Buscar em ${f.source==='externas'?'todas as fontes externas':sources[f.source]||'fonte'}`:'Buscar em inglês, romaji ou japonês',value:f.q})
@@ -132,9 +147,9 @@ async function explore(signal,_,q){
     return
   }
   const [past,news,today,other]=await Promise.all([
-    home?api('/api/history',null,signal):[],
-    home?api('/api/news',null,signal):[],
-    home?api('/api/today',null,signal):[],
+    home?api('/api/history',null,signal).catch(()=>[]):[],
+    home?api('/api/news',null,signal).catch(()=>({rows:[]})):[],
+    home?api('/api/today',null,signal).catch(()=>({pages:0,goal:0,streak:0})):[],
     !s.external&&term&&!home?api('/api/search',{source:'externas',q:term},signal).catch(()=>null):null])
   const grid=s.external?el('div',{className:'grid'},...s.rows.map(extCard)):
     el('div',{className:'grid'},...s.rows.map(m=>card(link('m',m.id),nameOf(m),[m.type,m.score&&'★ '+m.score].filter(Boolean).join(' · '),coverOf(m.id,m.cover))))
@@ -643,7 +658,6 @@ addEventListener('resize',refit)
 addEventListener('pagehide',()=>saveProgress(true))
 $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
-addEventListener('hashchange',route)
 
 $('lockform')?.addEventListener('submit',async e=>{
   e.preventDefault()
@@ -674,4 +688,13 @@ $('lockform')?.addEventListener('submit',async e=>{
   }
 })
 
-route()
+addEventListener('hashchange', () => {
+  if (!checkAuthToken()) showLock()
+  else route()
+})
+
+if (!checkAuthToken()) {
+  showLock()
+} else {
+  route()
+}
