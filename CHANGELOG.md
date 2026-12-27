@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.3.2 — 2026-12-27
+
+- MangaKatana: a descrição aparece certa, e a lista não mistura mais capítulos de outros mangás.
+- Busca: os resultados das fontes vêm intercalados, com os títulos iguais ao pesquisado primeiro.
+- Opção "Só esta fonte" na lista de capítulos.
+- Notificações: cada mangá aparece uma vez, com no máximo 20 avisos.
+- Sem internet, o aviso diz o que aconteceu em vez de mostrar um erro técnico.
+
 ## 1.3.1 — 2026-12-27
 
 - O botão Notificações fica em vermelho no canto superior direito (no celular, na barra de baixo).
