@@ -169,14 +169,18 @@ function newsBox(rows){
     el('div',{className:'grid'},...rows.slice(0,14).map(r=>card(link('ler',r.source,r.key.slice(4),r.lang,r.chapter),nameOf(r)||'Fora do catálogo',`${r.label} · ${langName(r.lang)}`,coverOf(r.key.slice(4),r.cover))))]
 }
 function frontPage([p],rows){
-  // cinco títulos populares que mudam a cada dia
-  const day=Math.floor(Date.now()/864e5),mix=m=>(m.id*(day%89+7))%97
-  const picks=rows.filter(m=>m.cover&&p?.key!=='mal:'+m.id).sort((a,b)=>mix(a)-mix(b)).slice(0,6)
-  const x=p?resumeOf(p):(m=>({name:nameOf(m),href:link('m',m.id),cover:l=>coverOf(m.id,m.cover,l)}))(picks.pop()),art=x.cover(true)
+  if(!p&&(!rows||!rows.length))return null
+  const day=Math.floor(Date.now()/864e5),mix=m=>((m.id?.length?m.id.charCodeAt(0):m.id||1)*(day%89+7))%97
+  const picks=(rows||[]).filter(m=>(m.cover||m.coverProxy)&&p?.key!=='mal:'+m.id).sort((a,b)=>mix(a)-mix(b)).slice(0,6)
+  if(!p&&!picks.length)return null
+  const target=picks.pop()
+  const x=p?resumeOf(p):(target?{name:nameOf(target)||target.title,href:link(target.source?'ext':'m',target.source||target.id,target.sourceId||target.id),cover:l=>target.coverProxy||coverOf(target.id,target.cover,l)}:null)
+  if(!x)return null
+  const art=x.cover?x.cover(true):null
   return el('div',{className:'front'},
     el('section',{className:'pn p0'},art?picture(art):null,el('div',{},el('h1',{textContent:p?'Continue de onde parou':'Comece por aqui'}),
       el('p',{textContent:x.name}),p&&el('p',{textContent:(x.local?'':p.label+' · ')+whereIs(p)}),p&&bar(p),el('a',{className:'go',href:x.href,textContent:p?'Continuar lendo':'Abrir ficha'}))),
-    ...picks.slice(0,5).map((m,i)=>el('a',{className:'pn p'+(i+1),href:link('m',m.id)},picture(coverOf(m.id,m.cover,true)),el('b',{textContent:nameOf(m),lang:nameLang(m)}))))
+    ...picks.slice(0,5).map((m,i)=>el('a',{className:'pn p'+(i+1),href:link(m.source?'ext':'m',m.source||m.id,m.sourceId||m.id)},picture(m.coverProxy||coverOf(m.id,m.cover,true)),el('b',{textContent:nameOf(m)||m.title,lang:nameLang(m)}))))
 }
 async function indexPage(signal,_,q){
   const s=await searchPage('#/indice',q,true),order=s.f.order||'popular'

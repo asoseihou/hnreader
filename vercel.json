@@ -1,10 +1,8 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1" },
     { "source": "/capa", "destination": "/api/capa" },
-    { "source": "/page", "destination": "/api/page" },
-    { "source": "/(.*)", "destination": "/static/$1" }
+    { "source": "/page", "destination": "/api/page" }
   ],
   "headers": [
     {
