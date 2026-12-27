@@ -64,6 +64,25 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await pc.list(13, 'quero'); await pc.sync(); await cel.sync(); assert.equal(cel.data().list[13].list, 'quero');
   await cel.w.WEB['POST /api/read']({ key: 'mal:2', marks: [] }); await cel.sync(); await pc.sync(); assert.ok(!('n:0' in (pc.data().done['mal:2'] || {})));
   await pc.w.WEB['POST /api/goal']({ pages: 30 }); await pc.sync(); await cel.sync(); assert.equal(cel.data().goal, 30);
+  // aviso visto ou apagado em um aparelho vale no outro, e apagar vence ver
+  pc.w.WEB.mark(['r1', 'r2'], 1); cel.w.WEB.mark(['r2', 'r3'], 2); await Promise.all([pc.sync(), cel.sync()]); await pc.sync(); await cel.sync();
+  for (const d of [pc, cel]) { assert.deepEqual(d.w.WEB.marks(1).sort().join(), 'r1,r2,r3'); assert.equal(d.w.WEB.marks(2).sort().join(), 'r2,r3'); }
+  const news = d => { const x = d.data(); x.news = { 'mal:2': [{ chapter: 'c-' + Math.random(), canon: 'n:50', label: 'Cap. 50', lang: 'en', source: 'mangadex', found: 1 }] }; d.box.set('leitor_dados:' + id, JSON.stringify(x)); };
+  const rows = async d => { d.w.titles = null; return (await d.w.WEB['GET /api/news'](new URLSearchParams())).rows.length; };
+  news(pc); news(cel); assert.equal(await rows(cel), 1);
+  await pc.w.WEB['POST /api/news']({ clear: true }); await pc.sync(); await cel.sync(); assert.equal(await rows(cel), 0);
+  // apagar o histórico: some do outro aparelho e do perfil, a estante fica, e só volta o que for lido depois
+  await pc.list(30, 'lendo'); pc.readTo('mal:30', 'n:1', 20); pc.readTo('mal:31', 'n:1', 5); await pc.sync(); await cel.sync();
+  cel.w.offline = true; cel.readTo('mal:30', 'n:2', 4); cel.w.offline = false; await wait(20); // leitura antiga ainda não enviada
+  await pc.w.WEB['POST /api/history']({ key: 'mal:30' }); await cel.sync(); await pc.sync();
+  for (const d of [pc, cel]) { const x = d.data(); assert.ok(!x.prog['mal:30'] && !x.seen['mal:30'] && !x.done['mal:30']); assert.equal(x.list[30].list, 'lendo'); assert.ok(x.prog['mal:31']); }
+  assert.ok(!JSON.stringify((await pg.query("select doc from leituras where chave = 'mal:30'")).rows).includes('n:1'));
+  await wait(20); cel.readTo('mal:30', 'n:3', 2); await cel.sync(); await pc.sync();
+  assert.equal(pc.data().prog['mal:30'].canon, 'n:3'); assert.ok(!pc.data().seen['mal:30']['n:1']);
+  { const id2 = jar(await create('Clara')), x = device(id2), y = device(id2); for (const n of [40, 41]) x.readTo('mal:' + n, 'n:1', 3); await x.sync(); await y.sync();
+    await y.w.WEB['POST /api/history']({}); await x.sync(); assert.equal(Object.keys(x.data().prog).length, 0);
+    assert.equal((await (await get('/api/perfil?u=' + /leitor_web=(\d+)/.exec(id2)[1], ana)).json()).lidos.length, 0); }
+  await pc.w.WEB['POST /api/history']({ key: 'mal:30' }); await pc.w.WEB['POST /api/history']({ key: 'mal:31' }); await pc.list(30, ''); await pc.sync(); await cel.sync();
   // sem rede nada se perde
   cel.w.offline = true; cel.readTo('ext:mangadex:abc', 'n:1', 3, 3, 'Fora do catálogo'); await assert.rejects(cel.sync()); cel.w.offline = false; await cel.sync(); await pc.sync();
   assert.equal(pc.data().prog['ext:mangadex:abc'].title, 'Fora do catálogo');
@@ -87,6 +106,21 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await send('/api/me', ana, { aparece: true });
   assert.equal((await send('/api/me', ana, { icone: 'lua' })).status, 200); assert.equal((await me(ana)).icone, 'lua');
   assert.equal((await send('/api/me', ana, { icone: '<b>' })).status, 400);
+
+  // conversa: só os dois veem, aviso de não lida, e some em 24 horas
+  const bid = +/leitor_web=(\d+)/.exec(beto)[1], talk = async (c, u, d = 0) => (await get(`/api/chat?u=${u}&desde=${d}`, c)).json(), novas = async c => (await (await send('/api/sync', c, { since: 0, rows: [] })).json()).novas;
+  const dora = jar(await create('Dora'));
+  assert.equal((await send('/api/chat', ana, { para: bid, texto: ' <b>oi</b> ' })).status, 200);
+  assert.equal(await novas(beto), 1); assert.equal((await social(beto)).find(u => u.nome === 'Ana').novas, 1); assert.equal(await novas(dora), 0);
+  assert.deepEqual((await talk(beto, id)).map(m => [m.texto, m.minha]), [['<b>oi</b>', false]]); assert.equal(await novas(beto), 0);
+  assert.equal((await talk(dora, id)).length, 0); assert.equal((await talk(dora, bid)).length, 0); assert.equal((await get('/api/chat?u=1', '')).status, 401);
+  for (const b of [{ para: bid, texto: '' }, { para: bid, texto: 'x'.repeat(501) }, { para: +id, texto: 'eu' }, { para: 'x', texto: 'a' }]) assert.equal((await send('/api/chat', ana, b)).status, 400);
+  assert.equal((await send('/api/chat', ana, { para: 99999, texto: 'a' })).status, 404);
+  await send('/api/me', beto, { aparece: false }); assert.equal((await send('/api/chat', dora, { para: bid, texto: 'a' })).status, 404); // escondido
+  assert.equal((await send('/api/chat', beto, { para: +id, texto: 'resposta' })).status, 200); assert.equal((await send('/api/chat', ana, { para: bid, texto: 'ok' })).status, 200);
+  assert.ok((await social(ana)).some(u => u.nome === 'Beto')); await send('/api/me', beto, { aparece: true });
+  await pg.query("update mensagens set quando = now() - interval '25 hours'"); assert.equal((await talk(ana, bid)).length, 0); assert.equal(await novas(beto), 0);
+  await send('/api/chat', ana, { para: bid, texto: 'nova' }); assert.equal((await pg.query('select count(*)::int n from mensagens')).rows[0].n, 1);
 
   // foto: só imagem pequena
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -119,7 +153,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await send('/api/foto', ana, { data: png });
   const { dump, restore } = require('./backup_banco'), copy = JSON.parse(JSON.stringify(await dump()));
   await assert.rejects(restore(copy), /já tem contas/);
-  await pg.exec('truncate usuarios, leituras, uso restart identity'); await restore(copy);
+  await pg.exec('truncate usuarios, leituras, uso restart identity cascade'); await restore(copy);
   assert.deepEqual(await dump(), copy); assert.equal((await me(ana)).nome, 'Ana'); assert.equal((await create('Nova')).status, 303);
 
   // sair

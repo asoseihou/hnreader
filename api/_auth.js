@@ -84,4 +84,4 @@ async function login(req, res) {
   }
 }
 
-module.exports = { userOf, login, logout: res => cookies(res, null) };
+module.exports = { userOf, login, limit, logout: res => cookies(res, null) };

@@ -4,7 +4,7 @@
 const account=/(?:^|; )leitor_web=(\d+)/.exec(document.cookie)?.[1]
 if(account){
   const KEY='leitor_dados:'+account,day=(d=new Date())=>d.toLocaleDateString('en-CA'),now=()=>Date.now()/1000
-  const read=()=>({list:{},gone:{},prog:{},seen:{},done:{},news:{},known:{},refs:{},checked:0,goal:0,goalAt:0,sync:{rev:0,rows:{}},...JSON.parse(localStorage.getItem(KEY)||'{}')})
+  const read=()=>({list:{},gone:{},prog:{},seen:{},done:{},news:{},known:{},refs:{},checked:0,goal:0,goalAt:0,off:{},wiped:{},sync:{rev:0,rows:{}},...JSON.parse(localStorage.getItem(KEY)||'{}')})
   const save=d=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch{throw Error('O navegador está sem espaço para guardar seu progresso.')}}
   // O histórico de antes das contas vai para a primeira conta que entrar neste navegador; a cópia fica guardada.
   const old=localStorage.getItem('leitor_dados')
@@ -45,33 +45,49 @@ if(account){
   const ranges=pages=>{const out=[];for(const [n,x] of Object.entries(pages).map(([n,x])=>[+n,x]).sort((a,b)=>a[0]-b[0])){const last=out.at(-1);if(last&&last[1]===n-1&&last[2]===x)last[1]=n;else out.push([n,n,x])}return out.map(([a,b,x])=>`${a}-${b}@${x}`).join()}
   const spread=text=>{const o={};for(const part of text.split(',')){const m=/^(\d+)-(\d+)@(.*)$/.exec(part);if(m)for(let i=+m[1];i<=+m[2]&&i<5000;i++)o[i]=m[3]}return o}
   const full=o=>o&&Object.keys(o).length
+  // Avisos já vistos (1) ou apagados (2), na conta: dia*10+estado. Guarda 120 dias, no máximo 2000.
+  const today10=()=>Math.floor(Date.now()/864e5)*10,trim=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v>today10()-1200).sort((a,b)=>b[1]-a[1]).slice(0,2000))
+  const marks=(d,state)=>Object.keys(d.off).filter(i=>d.off[i]%10>=state)
+  function mark(d,ids,state){let n=0;for(const i of ids)if(!(d.off[i]%10>=state)){d.off[i]=today10()+state;n++}if(n)d.off=trim(d.off);return n}
   function pack(d,key){
     if(key==='meta')return d.goalAt?{g:d.goal,t:d.goalAt}:null
+    if(key==='avisos')return full(d.off)?{a:sorted(d.off)}:null
     const id=malId(key),l=id&&(d.list[id]?{v:d.list[id].list,a:d.list[id].added,t:d.list[id].t||d.list[id].added}:d.gone[id]?{v:'',t:d.gone[id]}:null),o={}
     if(d.prog[key])o.p=sorted(JSON.parse(JSON.stringify(d.prog[key])))
     if(l)o.l=l
     if(full(d.done[key]))o.d=sorted(d.done[key])
     if(full(d.seen[key]))o.s=sorted(Object.fromEntries(Object.entries(d.seen[key]).map(([c,p])=>[c,ranges(p)])))
+    if(d.wiped[key])o.z=d.wiped[key]
     return full(o)?o:null
   }
   function unpack(d,key,o){
     if(key==='meta'){d.goal=o.g;d.goalAt=o.t;return}
+    if(key==='avisos'){d.off=o.a||{};return}
     const id=malId(key),set=(box,v)=>{if(v)box[key]=v;else delete box[key]}
-    set(d.prog,o.p);set(d.done,o.d);set(d.seen,o.s&&Object.fromEntries(Object.entries(o.s).map(([c,t])=>[c,spread(t)])))
+    set(d.wiped,o.z);set(d.prog,o.p);set(d.done,o.d);set(d.seen,o.s&&Object.fromEntries(Object.entries(o.s).map(([c,t])=>[c,spread(t)])))
     if(id){delete d.list[id];delete d.gone[id];if(o.l?.v)d.list[id]={list:o.l.v,added:o.l.a,t:o.l.t};else if(o.l)d.gone[id]=o.l.t}
   }
   // Os dois aparelhos mudaram o mesmo mangá: vale a leitura mais recente, e o que foi lido em cada um se soma.
   function join(a,b,key){
     if(key==='meta')return a.t>=b.t?a:b
+    if(key==='avisos'){const o={...a.a};for(const [i,v] of Object.entries(b.a||{}))o[i]=i in o?Math.max(o[i]-o[i]%10,v-v%10)+Math.max(o[i]%10,v%10):v;return {a:sorted(trim(o))}}
+    // histórico apagado em um aparelho não volta pelo outro: só fica o que foi lido depois
+    const z=Math.max(a.z||0,b.z||0),since=z&&day(new Date(z*1000)),keep=(o,f)=>o&&Object.fromEntries(Object.entries(o).filter(([,v])=>f(v)))
+    if(z)[a,b]=[a,b].map(x=>x.z===z?x:!(x.p?.updated>z)?{l:x.l}:{...x,d:keep(x.d,v=>v>=since),s:keep(x.s&&Object.fromEntries(Object.entries(x.s).map(([c,t])=>[c,ranges(keep(spread(t),v=>v>=since))])),Boolean)})
     const newer=(x,y,t)=>!x?y:!y?x:(x[t]||0)>=(y[t]||0)?x:y,both=(x={},y={},f)=>{const o={...x};for(const [k,v] of Object.entries(y))o[k]=k in o?f(o[k],v):v;return full(o)?o:undefined}
     const early=(x,y)=>x&&y?(x<y?x:y):x||y
-    return JSON.parse(JSON.stringify({p:newer(a.p,b.p,'updated'),l:newer(a.l,b.l,'t'),d:both(a.d,b.d,early),s:both(a.s,b.s,(x,y)=>ranges(both(spread(x),spread(y),early)))}))
+    return JSON.parse(JSON.stringify({z:z||undefined,p:newer(a.p,b.p,'updated'),l:newer(a.l,b.l,'t'),d:both(a.d,b.d,early),s:both(a.s,b.s,(x,y)=>ranges(both(spread(x),spread(y),early)))}))
   }
   const print=o=>{const t=JSON.stringify(o);let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return t.length+'.'+h}
-  const alone=(key,o)=>{const d={prog:{},done:{},seen:{},list:{},gone:{}};unpack(d,key,o);return print(pack(d,key))}
-  const pending=d=>[...new Set(['meta',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
+  const alone=(key,o)=>{const d={prog:{},done:{},seen:{},list:{},gone:{},off:{},wiped:{}};unpack(d,key,o);return print(pack(d,key))}
+  const pending=d=>[...new Set(['meta','avisos',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...Object.keys(d.wiped),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
+  { // o que este navegador já tinha visto ou apagado antes de ir para a conta
+    const d=read(),had=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return []}}
+    if(mark(d,had('leitor_apagados'),2)+mark(d,had('leitor_avisos'),1))save(d)
+    for(const k of ['leitor_apagados','leitor_avisos'])localStorage.removeItem(k)
+  }
   const used=new Map()
-  let running,again=false,lastSync=0,timer
+  let running,again=false,lastSync=0,timer,due=0
   function sync(keepalive=false){
     clearTimeout(timer);timer=0
     if(running){again=true;return running}
@@ -90,14 +106,14 @@ if(account){
           const mine=pack(n,key),clean=!mine||n.sync.rows[key]?.[1]===print(mine)
           unpack(n,key,clean?doc:join(mine,doc,key));n.sync.rows[key]=[rev,alone(key,doc)];changed=true
         }
-        n.sync.rev=r.rev;save(n);lastSync=Date.now()
+        n.sync.rev=r.rev;save(n);lastSync=Date.now();window.newMessages?.(r.novas||0)
         if(!again&&all.length===rows.length&&rows.every(x=>ok.has(x.key))&&!pending(n).length)break
         if(!again&&!ok.size&&!r.rows.length)break // a conta chegou ao limite: não insiste
       }
       return changed
     })().finally(()=>running=null)
   }
-  const soon=(ms=3000)=>{if(!timer)timer=setTimeout(()=>sync().catch(()=>{}),ms)}
+  const soon=(ms=3000)=>{if(timer&&due<=Date.now()+ms)return;clearTimeout(timer);due=Date.now()+ms;timer=setTimeout(()=>sync().catch(()=>{}),ms)}
   function count(k,bytes,n){const v=used.get(k)||[0,0];used.set(k,[v[0]+bytes,v[1]+n])}
   // Consumo por fonte: tamanho do que veio da rede; o que saiu do cache não conta.
   try{new PerformanceObserver(l=>{for(const e of l.getEntries()){
@@ -111,28 +127,38 @@ if(account){
     else if(Date.now()-lastSync>5*60e3)refresh()
   })
   // Traz o que foi lido em outro aparelho e redesenha só as telas de lista.
-  const refresh=()=>sync().then(changed=>{if(changed&&['','#/','#/estante','#/historico'].includes(location.hash))route()}).catch(()=>{})
+  const refresh=()=>sync().then(changed=>{if(changed&&['','#/','#/estante','#/historico'].includes(location.hash))route();if(changed)window.badge?.()}).catch(()=>{})
   addEventListener('load',()=>setTimeout(refresh,300))
+  // navegando pelo site, confere no máximo uma vez por minuto se há leitura ou mensagem nova
+  addEventListener('hashchange',()=>{if(Date.now()-lastSync>60e3)refresh()})
 
   window.WEB={
     sync,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
-    forget(){localStorage.removeItem(KEY)},
+    forget(){for(const k of [KEY,'leitor_lancamentos'])localStorage.removeItem(k)},
+    marks:state=>marks(read(),state),mark(ids,state){const d=read();if(mark(d,ids,state)){save(d);soon()}},
     'GET /api/manga':async({id},signal)=>{
       const m=await call('/api/manga?id='+encodeURIComponent(id),{signal}),d=read(),k='mal:'+m.id
       return {...m,list:d.list[m.id]?.list||'',progress:d.prog[k]||null,read:{seen:Object.fromEntries(Object.entries(d.seen[k]||{}).map(([c,p])=>[c,Object.keys(p).length])),done:Object.keys(d.done[k]||{})}}
     },
     'GET /api/progress':async({key})=>read().prog[key]||null,
     'GET /api/history':async(_,signal)=>titles(history(read()),r=>malId(r.key),signal),
+    // apaga leitura, capítulos e páginas lidas; a estante fica
+    'POST /api/history':async({key})=>{
+      const d=read(),t=now()
+      for(const k of key?[key]:new Set([...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen)])){delete d.prog[k];delete d.done[k];delete d.seen[k];d.wiped[k]=t}
+      save(d);if(!key)localStorage.removeItem('leitor_dados_antigo')
+      try{await sync()}catch{soon();return {offline:true}}
+    },
     'GET /api/shelf':async(_,signal)=>{
       const d=read()
       return titles(Object.entries(d.list).sort((a,b)=>b[1].added-a[1].added).map(([id,l])=>{const p=d.prog['mal:'+id]||{};return {id:+id,list:l.list,label:p.label,page:p.page,pages:p.pages,n:p.n,total:p.total}}),r=>r.id,signal)
     },
     'GET /api/today':async()=>today(),
     'GET /api/news':async(_,signal)=>{
-      const d=read(),rows=Object.entries(d.news).flatMap(([key,l])=>l.filter(n=>!d.seen[key]?.[n.canon]&&!(n.canon in (d.done[key]||{}))).map(n=>({key,...n}))).sort((a,b)=>b.found-a.found).slice(0,60)
+      const d=read(),rows=Object.entries(d.news).flatMap(([key,l])=>l.filter(n=>!(d.off[key+' '+n.canon]%10>=2)&&!d.seen[key]?.[n.canon]&&!(n.canon in (d.done[key]||{}))).map(n=>({key,...n}))).sort((a,b)=>b.found-a.found).slice(0,60)
       return {running:!!checking,error:checkError,rows:await titles(rows,r=>malId(r.key),signal)}
     },
-    'POST /api/news':async({clear,drop,chapter})=>{if(drop){const d=read();d.news[drop]=(d.news[drop]||[]).filter(n=>n.chapter!==chapter);save(d)}else if(clear){const d=read();d.news={};save(d)}else checkNews()},
+    'POST /api/news':async({clear,drop,chapter})=>{const d=read(),out=drop?(d.news[drop]||[]).filter(n=>n.chapter===chapter).map(n=>drop+' '+n.canon):clear?Object.entries(d.news).flatMap(([k,l])=>l.map(n=>k+' '+n.canon)):[];if(drop||clear){mark(d,out,2);if(drop)d.news[drop]=(d.news[drop]||[]).filter(n=>n.chapter!==chapter);else d.news={};save(d);soon()}else checkNews()},
     'GET /api/releases':async(_,signal)=>{
       const d=read(),past=history(d),known=[...Object.keys(d.list),...past.map(p=>malId(p.key)).filter(Boolean)]
       const ids=[...new Set([...past.map(p=>malId(p.key)).filter(Boolean).map(String),...Object.keys(d.list).filter(i=>d.list[i].list!=='quero')])].filter(i=>d.list[i]?.list!=='largado').slice(0,40)

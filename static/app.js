@@ -149,7 +149,7 @@ function goalBox(t){
 }
 function newsBox(rows){
   return [el('div',{className:'row'},el('h2',{textContent:'Capítulos novos'}),el('button',{textContent:'Limpar avisos',onclick:async()=>{try{await post('/api/news',{clear:true});route()}catch(e){flash(e.message)}}})),
-    el('div',{className:'grid'},...rows.slice(0,14).map(r=>card(link('ler',r.source,r.key.slice(4),r.lang,r.chapter),nameOf(r)||'Fora do catálogo',`${r.label} · ${langName(r.lang)}`,coverOf(r.key.slice(4),r.cover))))]
+    el('div',{className:'grid'},...perManga(rows).slice(0,14).map(r=>card(link('ler',r.source,r.key.slice(4),r.lang,r.chapter),nameOf(r)||'Fora do catálogo',`${r.label} · ${langName(r.lang)}`,coverOf(r.key.slice(4),r.cover))))]
 }
 const titleLink=m=>m.source?link('ext',m.source,m.sourceId||m.id):link('m',m.id)
 function frontPage([p],rows){
@@ -341,8 +341,13 @@ async function shelf(signal){
 }
 async function history_(signal){
   const rows=await api('/api/history',null,signal)
+  // apagar existe no site, onde o histórico é da conta
+  const wipe=(textContent,ask,key)=>el('button',{textContent,onclick:async()=>{
+    if(!confirm(ask))return
+    try{const r=await post('/api/history',{key});flash(r?.offline?'Apagado aqui. Some dos outros aparelhos quando a internet voltar.':'Histórico apagado');if(!signal.aborted)route()}catch(e){flash(e.message)}}})
   show(signal,el('h1',{textContent:'Histórico'}),!rows.length&&el('p',{textContent:'Nada lido ainda.'}),
-    el('div',{className:'grid'},...rows.map(historyCard)))
+    WEB&&rows.length&&el('div',{className:'row'},wipe('Apagar todo o histórico','Apagar todo o seu histórico? Somem as leituras, os capítulos lidos e a contagem de páginas, em todos os aparelhos. A estante fica. Não dá para desfazer.')),
+    el('div',{className:'grid'},...rows.map(r=>{const c=historyCard(r);if(WEB){const n=nameOf(r)||r.title||'este título',b=wipe('Apagar',`Apagar o histórico de ${n}? Não dá para desfazer.`,r.key);b.setAttribute('aria-label','Apagar do histórico: '+n);c.append(b)}return c})))
 }
 
 // ---------- arquivos locais ----------

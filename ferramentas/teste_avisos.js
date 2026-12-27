@@ -1,7 +1,8 @@
 // node ferramentas/teste_avisos.js: confere a escolha dos lançamentos recomendados
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const s = fs.readFileSync(__dirname + '/../static/tools.js', 'utf8').split('// ---------- avisos ----------')[1];
-const { recommend, editora } = vm.runInNewContext(s + ';({recommend,editora})', { URL });
+const box = { URL, localStorage: { getItem: () => null, setItem() {} } }; box.window = box;
+const { recommend, editora, shownAlerts, unseen } = vm.runInNewContext(s + ';({recommend,editora,shownAlerts,unseen})', box);
 const m = (id, o) => ({ id, title: id, authors: [], tags: [], langs: ['en'], raw: null, mal: null, ...o });
 const read = [m('lido', { authors: [{ id: 'a', name: 'Fulano' }], tags: ['Drama', 'Sci-Fi', 'Action'], raw: 'https://www.sunday-webry.com/x' })];
 const fresh = [
@@ -12,4 +13,11 @@ const r = recommend({ read, fresh, known: [7] }, ['pt-br', 'en']);
 assert.equal(JSON.stringify([r.autor, r.editora, r.parecido].map(l => l.map(x => x.id))), '[["autor"],["editora"],["parecido"]]');
 assert.equal(r.editora[0].why, 'Shogakukan');
 assert.equal(editora('https://falso-manga-one.com/'), '');
+// uma linha por mangá, no máximo 20, sem ficha repetida
+const ch = (key, n) => ({ key, canon: 'n:' + n, chapter: key + n, label: 'Cap. ' + n });
+const news = { rows: [ch('mal:1', 12), ch('mal:1', 11), ch('mal:1', 9), ch('mal:2', 5)] };
+const many = { autor: [m('x', { title: 'Mesmo Nome' }), m('y', { title: 'Mesmo nome!' })], editora: Array.from({ length: 40 }, (_, i) => m('e' + i)) };
+const shown = shownAlerts(news, many);
+assert.equal(shown.chapters.length, 2); assert.equal(shown.chapters[0].label, '3 capítulos novos, a partir de Cap. 9');
+assert.equal(shown.titles.length, 18); assert.ok(!shown.titles.some(t => t.id === 'y')); assert.equal(unseen(news, many), 20);
 console.log('ok');

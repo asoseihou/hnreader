@@ -1,10 +1,12 @@
 // Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
 const db = require('./_db');
 const catalog = require('./_catalog');
+const { limit } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000;
-const KEY = /^(meta|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
+const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
+const FRESH = `m.quando > now() - interval '24 hours'`; // mensagem mais velha que isso não aparece e é apagada
 const int = v => Number.isInteger(v) && v >= 0 && v < 2 ** 31;
 
 const kind = b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
@@ -37,12 +39,13 @@ async function sync(me, body) {
       on conflict(usuario, chave) do update set doc = excluded.doc, lido = excluded.lido, rev = excluded.rev
       where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
       returning chave)
-    select c.rev, coalesce((select jsonb_agg(chave) from g), '[]') as ok from c`, [me, JSON.stringify(clean)]);
+    select c.rev, coalesce((select jsonb_agg(chave) from g), '[]') as ok,
+      (select count(*)::int from mensagens m where m.para = $1::int and not m.lida and ${FRESH}) as novas from c`, [me, JSON.stringify(clean)]);
   if (!account) throw db.fail('Esta conta não existe mais.', 401);
   const { ok } = account;
   const fresh = await db.query('select chave, rev, doc from leituras where usuario = $1 and rev > $2 and not (chave = any($3::text[])) order by rev', [me, since, ok]);
   await usage(body.uso);
-  return { rev: account.rev, ok, rows: fresh.map(r => [r.chave, r.rev, r.doc]) };
+  return { rev: account.rev, ok, novas: account.novas, rows: fresh.map(r => [r.chave, r.rev, r.doc]) };
 }
 
 // O navegador mede o que baixou de cada fonte e manda junto; serve só para acompanhar o consumo.
@@ -52,6 +55,28 @@ async function usage(list) {
     if (!/^[a-z]{1,20}$/.test(source) || !['vercel', 'cloudflare'].includes(via) || !int(bytes) || !int(count)) continue;
     await db.query(`insert into uso values(to_char(now(), 'YYYY-MM'), $1, $2, $3, $4) on conflict(mes, fonte, via) do update set bytes = uso.bytes + excluded.bytes, paginas = uso.paginas + excluded.paginas`, [source, via, bytes, count]);
   }
+}
+
+// Conversa entre duas contas: só texto, some em 24 horas.
+async function chat(me, other, after) {
+  const id = /^\d{1,9}$/.test(other || '') ? +other : 0, since = /^\d{1,9}$/.test(after || '') ? +after : 0;
+  await db.query('update mensagens set lida = true where para = $1 and de = $2 and not lida', [me, id]);
+  // volta 20 números: duas mensagens simultâneas podem ser gravadas fora de ordem; a tela ignora as repetidas
+  const rows = await db.query(`select id, de, texto, quando from (select m.id, m.de, m.texto, extract(epoch from m.quando)::float8 as quando from mensagens m
+    where ((m.de = $1 and m.para = $2) or (m.de = $2 and m.para = $1)) and m.id > $3 and ${FRESH} order by m.id desc limit 100) t order by id`, [me, id, Math.max(0, since - 20)]);
+  return rows.map(m => ({ id: m.id, minha: m.de === me, texto: m.texto, quando: m.quando }));
+}
+async function say(me, body) {
+  const text = typeof body?.texto === 'string' ? body.texto.trim() : '';
+  if (!text || text.length > 500) throw db.fail('Escreva de 1 a 500 caracteres.', 400);
+  if (!int(body.para) || body.para === me) throw db.fail('Conta inválida.', 400);
+  await limit('msg:' + me, 200);
+  // quem se escondeu do Social só recebe resposta de quem ele mesmo chamou
+  const [m] = await db.query(`insert into mensagens(de, para, texto) select $1::int, u.id, $3::text from usuarios u where u.id = $2::int
+    and (u.aparece or exists(select 1 from mensagens m where m.de = u.id and m.para = $1::int and ${FRESH})) returning id, extract(epoch from quando)::float8 as quando`, [me, body.para, text]);
+  if (!m) throw db.fail('Esta conta não recebe mensagens.', 404);
+  await db.query(`delete from mensagens where quando < now() - interval '24 hours'`);
+  return { id: m.id, minha: true, texto: text, quando: m.quando };
 }
 
 async function photo(me, body) {
@@ -79,9 +104,12 @@ const routes = {
     return self(me);
   },
   'POST /api/foto': async (me, q, body) => { await photo(me, body); return self(me); },
-  'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title from usuarios u
+  'GET /api/chat': (me, q) => chat(me, q.u, q.desde),
+  'POST /api/chat': (me, q, body) => say(me, body),
+  'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title, coalesce(r.n, 0) as novas from usuarios u
+    left join (select m.de, count(*) filter (where not m.lida)::int as n from mensagens m where m.para = $1 and ${FRESH} group by m.de) r on r.de = u.id
     left join lateral (select chave, doc->'p'->>'title' as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
-    where u.aparece order by u.mostra_online desc, u.visto desc limit 50`)).map(u => ({ ...u, eu: u.id === me }))),
+    where u.aparece or r.de is not null order by u.mostra_online desc, u.visto desc limit 50`, [me])).map(u => ({ ...u, eu: u.id === me }))),
   'GET /api/perfil': async (me, q) => {
     const id = /^\d{1,9}$/.test(q.u || '') ? +q.u : 0;
     const [u] = await db.query(`select ${PUBLIC} from usuarios u where u.id = $1 and (u.aparece or u.id = $2)`, [id, me]);

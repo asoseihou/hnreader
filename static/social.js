@@ -38,7 +38,8 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     const head=el('header',{},el('h2',{textContent:'Social'}),close(()=>{toggle(false);social.focus()}))
     panel.replaceChildren(head,el('p',{textContent:'Carregando…'}))
     try{
-      const all=await call('/api/social'),row=u=>el('button',{className:'p',onclick:()=>person(u.id)},avatar(u),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'})))
+      const all=await call('/api/social'),row=u=>el('div',{className:'pw'},el('button',{className:'p',onclick:()=>person(u.id)},avatar(u),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'}))),u.eu?null:el('button',{className:'say',textContent:u.novas?`Conversar (${u.novas})`:'Conversar',onclick:()=>talk(u)}))
+      window.newMessages(all.reduce((n,u)=>n+u.novas,0))
       const others=all.filter(u=>!u.eu),part=(t,l)=>l.length?[el('h3',{textContent:t}),...l.map(row)]:[],self=all.find(u=>u.eu)
       panel.replaceChildren(head,...part('Online agora',others.filter(online)),...part('Vistos antes',others.filter(u=>!online(u))),
         ...(others.length?[]:[el('p',{className:'dim',textContent:'Ninguém mais por aqui ainda.'})]),
@@ -46,6 +47,41 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     }catch(e){panel.replaceChildren(head,el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:drawSocial}))}
   }
   social.onclick=()=>toggle(panel.hidden)
+  let unread=0
+  window.newMessages=n=>{unread=n;social.textContent=n?`Social (${n})`:'Social';social.classList.toggle('new',!!n);social.setAttribute('aria-label',n?`Social: ${n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
+
+  // ---------- conversa ----------
+  // Consulta só com a conversa aberta e a aba visível: a cada 3 s, e a cada 10 s depois de 2 min parada.
+  function talk(u){
+    const ticket=opened=Symbol(),had=new Set();let last=0,moved=Date.now(),timer
+    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:'Mensagem',autocomplete:'off'}),go=el('button',{className:'go',textContent:'Enviar'})
+    log.setAttribute('role','log');log.setAttribute('aria-label','Conversa com '+u.nome);input.setAttribute('aria-label','Mensagem para '+u.nome);err.setAttribute('role','alert')
+    const add=list=>{
+      const low=log.scrollHeight-log.scrollTop-log.clientHeight<60
+      for(const m of list)if(!had.has(m.id)){
+        had.add(m.id);last=Math.max(last,m.id);moved=Date.now()
+        const n=el('p',{className:m.minha?'mine':''},el('span',{textContent:m.texto}),el('small',{textContent:new Date(m.quando*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}));n.dataset.id=m.id
+        log.insertBefore(n,[...log.children].find(x=>+x.dataset.id>m.id)||null)
+      }
+      if(low)log.scrollTop=log.scrollHeight
+    }
+    const live=()=>opened===ticket&&box.open
+    const poll=async()=>{
+      clearTimeout(timer);if(!live())return
+      if(document.visibilityState==='visible')try{const list=await call(`/api/chat?u=${u.id}&desde=${last}`);if(!live())return;add(list);if(u.novas){window.newMessages(Math.max(0,unread-u.novas));u.novas=0}if(err.dataset.net){err.textContent='';delete err.dataset.net}}catch(e){err.textContent=e.message;err.dataset.net=1}
+      clearTimeout(timer);timer=setTimeout(poll,Date.now()-moved>120e3?10e3:3e3)
+    }
+    const form=el('form',{onsubmit:async e=>{
+      e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
+      go.disabled=true;err.textContent=''
+      try{add([await send('/api/chat',{para:u.id,texto})]);input.value='';log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
+      go.disabled=false;input.focus()
+    }},input,go)
+    box.setAttribute('aria-label','Conversa com '+u.nome)
+    box.replaceChildren(el('header',{},el('h2',{textContent:u.nome}),close(()=>box.close())),el('p',{className:'dim',textContent:'Só texto. Cada mensagem some 24 horas depois de enviada. Quem administra o site tem acesso ao banco e consegue ler.'}),log,err,form)
+    if(!box.open)box.showModal()
+    input.focus();poll()
+  }
 
   function want(id){
     const b=el('button',{onclick:async()=>{b.disabled=true;try{await post('/api/list',{id,list:WEB.lists()[id]?.list==='quero'?'':'quero'})}catch(e){flash(e.message)}b.disabled=false;draw()}})
@@ -69,8 +105,8 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       const mineKeys=WEB.mine(),both=own?[]:u.lidos.filter(r=>mineKeys.has(r.key)),rest=own?u.lidos:u.lidos.filter(r=>!mineKeys.has(r.key))
       box.replaceChildren(top(own?'Meu perfil':'Perfil'),
         el('div',{className:'top'},avatar(own?me:u),el('div',{},el('strong',{textContent:u.nome}),el('p',{className:'dim',textContent:[`${u.lidos.length} ${u.lidos.length===1?'mangá lido':'mangás lidos'}`,ago(u.visto)].filter(Boolean).join(' · ')}))),
-        ...(own?settings():[]),...shelfOf(`Em comum com você · ${both.length}`,both),...shelfOf(own?'Histórico':both.length?'Também leu':'Mangás lidos',rest,!own),
-        ...(own?[el('div',{className:'row'},el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
+        ...(own?settings():[el('div',{className:'row'},el('button',{textContent:'Conversar',onclick:()=>talk(u)}))]),...shelfOf(`Em comum com você · ${both.length}`,both),...shelfOf(own?'Histórico':both.length?'Também leu':'Mangás lidos',rest,!own),
+        ...(own?[el('div',{className:'row'},el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
     }catch(e){if(opened===ticket)box.replaceChildren(top('Perfil'),el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:()=>person(id)}))}
   }
   function settings(){

@@ -163,16 +163,31 @@ async function releases(force,signal){
 }
 const KINDS={autor:'De autores que você leu',editora:'De editoras que você leu',parecido:'Parecidos com o que você lê'}
 // Lançamento apagado não volta; os capítulos são apagados no servidor.
-const dropped=()=>new Set(stored('leitor_apagados',[]))
-const drop=ids=>localStorage.setItem('leitor_apagados',JSON.stringify([...dropped(),...ids].slice(-1000)))
-const releaseRows=r=>{const gone=dropped();return Object.keys(KINDS).flatMap(kind=>(r?.[kind]||[]).filter(m=>!gone.has(m.id)).map(m=>({kind,...m})))}
-const alertIds=(news,r)=>[...news.rows.map(n=>n.key+' '+n.chapter),...releaseRows(r).map(m=>m.id)]
+// No site, o que foi visto e apagado fica na conta (WEB) e vale em todos os aparelhos.
+const dropped=()=>new Set(window.WEB?.marks?WEB.marks(2):stored('leitor_apagados',[]))
+const drop=ids=>window.WEB?.mark?WEB.mark(ids,2):localStorage.setItem('leitor_apagados',JSON.stringify([...dropped(),...ids].slice(-1000)))
+// O MangaDex às vezes tem duas fichas do mesmo título: fica a primeira.
+const sameTitle=m=>(m.title_ja||m.title||m.id).toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')||m.id
+const releaseRows=r=>{const gone=dropped(),had=new Set();return Object.keys(KINDS).flatMap(kind=>(r?.[kind]||[]).filter(m=>!gone.has(m.id)&&!had.has(sameTitle(m))&&had.add(sameTitle(m))).map(m=>({kind,...m})))}
+// Uma linha por mangá: abre no capítulo novo mais antigo e diz quantos são.
+function perManga(rows){
+  const by=new Map(),num=n=>parseFloat(String(n.canon||n.label).replace(/^\D+/,''))||0
+  for(const n of rows)by.set(n.key,[...(by.get(n.key)||[]),n])
+  return [...by.values()].map(l=>{const s=[...l].sort((a,b)=>num(a)-num(b));return {...s[0],all:l,label:l.length>1?`${l.length} capítulos novos, a partir de ${s[0].label}`:s[0].label}})
+}
+const ALERTS=20
+const shownAlerts=(news,r)=>{const chapters=perManga(news.rows).slice(0,ALERTS);return {chapters,titles:releaseRows(r).slice(0,ALERTS-chapters.length)}}
+const alertIds=(news,r)=>{const s=shownAlerts(news,r);return [...s.chapters.flatMap(n=>n.all.map(c=>c.key+' '+(c.canon||c.chapter))),...s.titles.map(m=>m.id)]}
+const seenAlerts=()=>new Set(window.WEB?.marks?WEB.marks(1):stored('leitor_avisos',[]))
+// o número conta mangás, não capítulos
+const unseen=(news,r)=>{const seen=seenAlerts(),s=shownAlerts(news,r);return s.chapters.filter(n=>n.all.some(c=>!seen.has(c.key+' '+(c.canon||c.chapter)))).length+s.titles.filter(m=>!seen.has(m.id)).length}
 function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n;$('bell').setAttribute('aria-label',n?`Notificações: ${n} não vistas`:'Notificações')}
 async function badge(){
+  if(window.WEB?.sync)await WEB.sync().catch(()=>{}) // primeiro o que já foi visto em outro aparelho
   const news=await api('/api/news').catch(()=>({rows:[]}))
   // durante a leitura não disputa a rede com as páginas
   const r=$('reader').hidden?await releases().catch(()=>null):stored('leitor_lancamentos')
-  const seen=new Set(stored('leitor_avisos',[]));if(!$('alerts').open)setBadge(alertIds(news,r).filter(i=>!seen.has(i)).length)
+  if(!$('alerts').open)setBadge(unseen(news,r))
 }
 let drawing=0,changed=false
 async function drawAlerts(){
@@ -186,12 +201,12 @@ async function drawAlerts(){
   try{news=await api('/api/news')}catch(e){if(!stale())body.replaceChildren(el('p',{textContent:e.message}));return}
   const draw=waiting=>{
     if(stale())return
-    const rows=releaseRows(r),part=(title,list)=>list.length?[el('h3',{textContent:title}),el('ul',{},...list)]:[]
-    const parts=[...part('Capítulos novos',news.rows.map(n=>{const t=nameOf(n)||'Fora do catálogo';return item(link('ler',n.source,n.key.slice(4),n.lang,n.chapter),coverOf(n.key.slice(4),n.cover),t,`${n.label} · ${langName(n.lang)}`,()=>post('/api/news',{drop:n.key,chapter:n.chapter}))})),
+    const all=releaseRows(r),{chapters,titles:rows}=shownAlerts(news,r),part=(title,list)=>list.length?[el('h3',{textContent:title}),el('ul',{},...list)]:[]
+    const parts=[...part('Capítulos novos',chapters.map(n=>{const t=nameOf(n)||'Fora do catálogo';return item(link('ler',n.source,n.key.slice(4),n.lang,n.chapter),coverOf(n.key.slice(4),n.cover),t,`${n.label} · ${langName(n.lang)}`,async()=>{for(const c of n.all)await post('/api/news',{drop:c.key,chapter:c.chapter})})})),
       ...Object.entries(KINDS).flatMap(([k,t])=>part(t,rows.filter(m=>m.kind===k).map(m=>item(link('ext','mangadex',m.id),extCover('mangadex',m.id),nameOf(m),`${m.why} · ${new Date(m.created).toLocaleDateString('pt-BR')}`,()=>drop([m.id])))))]
     const top=body.parentElement.scrollTop
     body.replaceChildren(...[el('div',{className:'row'},act(news.running?'Verificando…':'Verificar agora',()=>{localStorage.removeItem('leitor_lancamentos');return post('/api/news',{})},!!news.running),
-        parts.length?act('Limpar tudo',async()=>{await post('/api/news',{clear:true});drop(rows.map(m=>m.id))}):null),
+        parts.length?act('Limpar tudo',async()=>{await post('/api/news',{clear:true});drop(all.map(m=>m.id))}):null),
       ...parts,waiting&&el('p',{role:'status',textContent:'Procurando lançamentos…'}),
       !waiting&&!parts.length&&el('p',{textContent:r?.empty?'Marque títulos na estante para receber avisos e recomendações.':'Nenhuma notificação.'}),
       error&&el('p',{textContent:'Não deu para buscar lançamentos: '+error}),news.error&&el('p',{textContent:'Parte dos títulos falhou: '+news.error})].filter(Boolean))
@@ -202,6 +217,6 @@ async function drawAlerts(){
   try{r=await releases()}catch(e){error=e.message}
   draw(false)
   if(stale())return
-  localStorage.setItem('leitor_avisos',JSON.stringify(alertIds(news,r)));setBadge(0)
+  const ids=alertIds(news,r);if(window.WEB?.mark)WEB.mark(ids,1);else localStorage.setItem('leitor_avisos',JSON.stringify(ids));setBadge(0)
   if(news.running)setTimeout(()=>{if(!stale())drawAlerts()},3000)
 }
