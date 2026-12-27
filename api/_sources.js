@@ -243,11 +243,21 @@ async function detailKatana(id) {
 async function chaptersKatana(id) {
   const clean = id.replace(/^\/+/, '').replace(/^manga\//, '');
   const html = await fetchHtml(`https://mangakatana.com/manga/${clean}`, REFERERS.mangakatana);
+  const idxStart = html.indexOf('<div class="chapters">');
+  const tableEnd = idxStart !== -1 ? html.indexOf('</table>', idxStart) : -1;
+  const tableHtml = (idxStart !== -1 && tableEnd !== -1) ? html.slice(idxStart, tableEnd + 8) : html;
+
   const re = /<div class="chapter"><a href="https:\/\/mangakatana\.com\/manga\/([^"]+)">([^<]+)<\/a><\/div>/g;
   const rows = [];
+  const seenIds = new Set();
   let m;
-  while ((m = re.exec(html)) !== null) {
-    const chId = m[1], title = unescapeHtml(m[2]);
+  while ((m = re.exec(tableHtml)) !== null) {
+    const chId = m[1];
+    if (!chId.startsWith(clean + '/') && chId !== clean) continue;
+    if (seenIds.has(chId)) continue;
+    seenIds.add(chId);
+
+    const title = unescapeHtml(m[2]);
     rows.push({
       id: chId, n: numberText(title), title, lang: 'en', pages: 0, by: ''
     });

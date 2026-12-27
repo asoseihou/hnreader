@@ -565,12 +565,25 @@ fn scrape_chapters_katana(id: &str) -> R<Vec<Row>> {
     let clean = id.trim().trim_start_matches("/manga/").trim_start_matches('/');
     let url = format!("https://mangakatana.com/manga/{}", clean);
     let html = fetch_html(&url, Source::MangaKatana.referer(), &[])?;
+    let table_html = if let Some(idx_start) = html.find("<div class=\"chapters\">") {
+        if let Some(table_end) = html[idx_start..].find("</table>") {
+            &html[idx_start..idx_start + table_end + 8]
+        } else {
+            &html[..]
+        }
+    } else {
+        &html[..]
+    };
     static RE_CH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"<div class="chapter"><a href="https://mangakatana\.com/manga/([^"]+)">([^<]+)</a></div>"#).unwrap()
     });
     let mut rows = Vec::new();
-    for cap in RE_CH.captures_iter(&html) {
+    let mut seen = HashSet::new();
+    for cap in RE_CH.captures_iter(table_html) {
         let ch_id = cap.get(1).map(|m| m.as_str()).unwrap_or_default();
+        if (!ch_id.starts_with(clean) && !ch_id.starts_with(&format!("{clean}/"))) || !seen.insert(ch_id.to_string()) {
+            continue;
+        }
         let title = cap.get(2).map(|m| unescape_html(m.as_str())).unwrap_or_default();
         let n = number_text(&Value::String(title.clone()));
         let mut r = Row::new();
