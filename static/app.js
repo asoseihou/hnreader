@@ -22,9 +22,10 @@ function flash(t){$('flash').textContent=t;$('flash').hidden=false;clearTimeout(
 // No site, web.js responde no lugar do servidor pelo que é guardado no navegador.
 const WEB=window.WEB
 async function call(path,options){
-  const r=await fetch(path,options)
+  // sem rede o navegador diz "Failed to fetch": troca por algo que se entende; cancelamento segue como está
+  const r=await fetch(path,options).catch(e=>{throw e.name==='AbortError'?e:Error('Sem conexão. Confira a internet e tente de novo.')})
   if(r.status===401&&WEB)location.reload() // a sessão venceu: volta à tela de senha
-  const v=await r.json().catch(()=>({error:'Resposta inválida do servidor.'}));if(!r.ok)throw Error(v.error);return v
+  const v=await r.json().catch(()=>({error:'Resposta inválida do servidor.'}));if(!r.ok)throw Error(typeof v?.error==='string'?v.error:'O servidor falhou. Tente de novo em instantes.');return v
 }
 async function api(path,params,signal){
   const own=WEB?.['GET '+path]

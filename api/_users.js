@@ -6,7 +6,7 @@ const { limit } = require('./_auth');
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000;
 const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
-const FRESH = `m.quando > now() - interval '24 hours'`; // mensagem mais velha que isso não aparece e é apagada
+const FRESH = `m.quando > now() - interval '6 hours'`; // mensagem mais velha que isso não aparece e é apagada
 const int = v => Number.isInteger(v) && v >= 0 && v < 2 ** 31;
 
 const kind = b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
@@ -57,7 +57,7 @@ async function usage(list) {
   }
 }
 
-// Conversa entre duas contas: só texto, some em 24 horas.
+// Conversa entre duas contas: só texto, some em 6 horas.
 async function chat(me, other, after) {
   const id = /^\d{1,9}$/.test(other || '') ? +other : 0, since = /^\d{1,9}$/.test(after || '') ? +after : 0;
   await db.query('update mensagens set lida = true where para = $1 and de = $2 and not lida', [me, id]);
@@ -75,7 +75,7 @@ async function say(me, body) {
   const [m] = await db.query(`insert into mensagens(de, para, texto) select $1::int, u.id, $3::text from usuarios u where u.id = $2::int
     and (u.aparece or exists(select 1 from mensagens m where m.de = u.id and m.para = $1::int and ${FRESH})) returning id, extract(epoch from quando)::float8 as quando`, [me, body.para, text]);
   if (!m) throw db.fail('Esta conta não recebe mensagens.', 404);
-  await db.query(`delete from mensagens where quando < now() - interval '24 hours'`);
+  await db.query(`delete from mensagens where quando < now() - interval '6 hours'`);
   return { id: m.id, minha: true, texto: text, quando: m.quando };
 }
 

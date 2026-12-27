@@ -51,9 +51,12 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   window.newMessages=n=>{unread=n;social.textContent=n?`Social (${n})`:'Social';social.classList.toggle('new',!!n);social.setAttribute('aria-label',n?`Social: ${n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
 
   // ---------- conversa ----------
-  // Consulta só com a conversa aberta e a aba visível: a cada 3 s, e a cada 10 s depois de 2 min parada.
+  // Consulta só com a conversa aberta e a aba visível: a cada 10 s, a cada 30 s depois de 1 min parada, e para em 10 min.
+  // Digitar, tocar na conversa ou voltar à aba retoma na hora.
+  let wake=()=>{}
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()})
   function talk(u){
-    const ticket=opened=Symbol(),had=new Set();let last=0,moved=Date.now(),timer
+    const ticket=opened=Symbol(),had=new Set();let last=0,moved=Date.now(),timer,busy=false
     const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:'Mensagem',autocomplete:'off'}),go=el('button',{className:'go',textContent:'Enviar'})
     log.setAttribute('role','log');log.setAttribute('aria-label','Conversa com '+u.nome);input.setAttribute('aria-label','Mensagem para '+u.nome);err.setAttribute('role','alert')
     const add=list=>{
@@ -67,10 +70,14 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     }
     const live=()=>opened===ticket&&box.open
     const poll=async()=>{
-      clearTimeout(timer);if(!live())return
+      clearTimeout(timer);timer=0;if(busy||!live())return
+      busy=true
       if(document.visibilityState==='visible')try{const list=await call(`/api/chat?u=${u.id}&desde=${last}`);if(!live())return;add(list);if(u.novas){window.newMessages(Math.max(0,unread-u.novas));u.novas=0}if(err.dataset.net){err.textContent='';delete err.dataset.net}}catch(e){err.textContent=e.message;err.dataset.net=1}
-      clearTimeout(timer);timer=setTimeout(poll,Date.now()-moved>120e3?10e3:3e3)
+      busy=false;const still=Date.now()-moved
+      if(document.visibilityState==='visible'&&still<600e3)timer=setTimeout(poll,still>60e3?30e3:10e3)
     }
+    wake=()=>{if(!live())return;const still=Date.now()-moved;moved=Date.now();if(!timer||still>60e3)poll()}
+    input.oninput=log.onpointerdown=log.onkeydown=()=>wake()
     const form=el('form',{onsubmit:async e=>{
       e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
       go.disabled=true;err.textContent=''

@@ -28,8 +28,7 @@ async function findPage(signal){
     out.replaceChildren(cover,text)
     const ask=async(kind,box,title,none)=>{
       try{
-        const r=await fetch('/api/find/'+kind,{method:'POST',headers:{'Content-Type':file.type||'image/unknown'},body:file,signal}),v=await r.json()
-        if(!r.ok)throw Error(v.error)
+        const v=await call('/api/find/'+kind,{method:'POST',headers:{'Content-Type':file.type||'image/unknown'},body:file,signal})
         if(mine!==turn)return
         box.replaceChildren(el('h2',{textContent:title}),...(v.text.length?[el('p',{lang:'ja',textContent:v.text.join(' / ')})]:[]),
           v.hits.length?el('div',{className:'grid'},...v.hits.map(m=>hitCard(m,m.sure?'Provável':'Possível'))):el('p',{textContent:none}))
@@ -115,7 +114,7 @@ async function dataPage(signal){
   const s=await api('/api/backup',null,signal)
   const file=el('input',{type:'file',accept:'.db',hidden:true,onchange:async()=>{
     const f=file.files[0];file.value='';if(!f||!confirm(`Trocar sua estante, progresso e palavras pelos de "${f.name}"? Os dados atuais são copiados antes.`))return
-    try{const r=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f}),v=await r.json();if(!r.ok)throw Error(v.error);flash('Restaurado. Cópia anterior: '+v.saved);route()}catch(e){flash(e.message)}
+    try{const v=await call('/api/restore',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});flash('Restaurado. Cópia anterior: '+v.saved);route()}catch(e){flash(e.message)}
   }})
   show(signal,el('h1',{textContent:'Backup'}),el('p',{textContent:'Ao abrir, o leitor copia uma vez por dia sua estante, progresso, palavras e meta, e guarda as 14 últimas cópias diárias.'}),
     el('p',{},s.last?`Última cópia: ${s.last}. Pasta: `:'Nenhuma cópia ainda. Pasta: ',el('code',{textContent:s.folder})),
