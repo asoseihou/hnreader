@@ -190,7 +190,7 @@ async function indexPage(signal,_,q){
   let timer,at=-1
   const links=s.rows.map((m,i)=>el('a',{href:link('m',m.id),textContent:nameOf(m),lang:nameLang(m),onfocus:()=>pick(i)}))
   const trs=s.rows.map((m,i)=>el('tr',{onmouseenter:()=>pick(i),onclick:e=>{if(!e.target.closest('a'))links[i].click()}},el('td',{},links[i]),
-    el('td',{className:'opt',textContent:romaji?m.title:m.title_ja}),el('td',{className:'opt',textContent:m.type}),el('td',{className:'opt',textContent:m.genres.split('|').slice(0,2).join(' · ')}),
+    el('td',{className:'opt',textContent:romaji?m.title:m.title_ja}),el('td',{className:'opt',textContent:m.type}),el('td',{className:'opt',textContent:(m.genres||'').split('|').filter(Boolean).slice(0,2).join(' · ')}),
     el('td',{className:'n',textContent:m.year||''}),el('td',{className:'n',textContent:m.score||''}),el('td',{className:'n opt',textContent:m.members.toLocaleString('pt-BR')})))
   function pick(i){
     if(i===at)return
@@ -229,7 +229,7 @@ async function manga(signal,[id]){
     el('div',{},m.cover?picture(coverOf(m.id,m.cover,true)):null),
     el('div',{},el('h1',{textContent:nameOf(m),lang:nameLang(m)}),el('p',{className:'dim',textContent:otherNames(m)}),
       el('p',{textContent:[m.type,STATUS[m.status]||m.status,m.year,m.score&&'★ '+m.score,m.authors.replaceAll('|',' · ')].filter(Boolean).join(' · ')}),
-      el('p',{textContent:m.genres.split('|').join(' · ')}),el('p',{textContent:m.synopsis}),
+      el('p',{textContent:(m.genres||'').split('|').filter(Boolean).join(' · ')}),el('p',{textContent:m.synopsis}),
       el('div',{className:'row'},select(LISTS,m.list,'Estante',async v=>{try{await post('/api/list',{id:m.id,list:v});flash('Estante atualizada')}catch(e){flash(e.message)}})),
       online)))
   sources??=await api('/api/sources',null,signal)

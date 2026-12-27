@@ -46,7 +46,7 @@ async function matchPage(signal){
   const step=async i=>{
     if(i<pairs.length){
       const [a,b]=pairs[i],option=(m,other)=>el('button',{className:'pick',onclick:()=>{picks.push([m.id,other.id]);step(i+1)}},
-        picture(coverOf(m.id,m.cover,true)),el('strong',{textContent:nameOf(m),lang:nameLang(m)}),el('small',{textContent:m.genres.split('|').slice(0,3).join(' · ')}))
+        picture(coverOf(m.id,m.cover,true)),el('strong',{textContent:nameOf(m),lang:nameLang(m)}),el('small',{textContent:(m.genres||'').split('|').filter(Boolean).slice(0,3).join(' · ')}))
       return show(signal,el('div',{className:'mt'},el('div',{},el('h1',{textContent:'Qual você leria?'}),el('div',{className:'dots',ariaHidden:'true'},...pairs.map((_,k)=>el('i',{className:k<=i?'on':''}))),
         el('p',{textContent:`${i+1} de ${pairs.length}`}),el('button',{textContent:'Pular este par',onclick:()=>step(i+1)})),option(a,b),option(b,a)))
     }

@@ -17,7 +17,10 @@ const POPULAR_MANGA = [
 
 module.exports = async function handler(req, res) {
   const parsed = url.parse(req.url, true);
-  const pathname = parsed.pathname;
+  let pathname = parsed.pathname || '';
+  if (req.headers['x-matched-path']) {
+    pathname = req.headers['x-matched-path'];
+  }
   const q = parsed.query;
   req.query = q;
 
@@ -104,7 +107,7 @@ module.exports = async function handler(req, res) {
         if (!source || !id) return res.status(400).send('Falta source e id');
         let coverUrl = '';
         if (source === 'mangadex') {
-          coverUrl = `https://uploads.mangadex.org/covers/${id}`;
+          coverUrl = await sources.coverDex(id);
         } else {
           const d = await sources.detail(source, id);
           coverUrl = d.cover;
@@ -113,11 +116,15 @@ module.exports = async function handler(req, res) {
         const referer = sources.REFERERS[source];
         const h = { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8' };
         if (referer) h['Referer'] = referer;
-        const imgRes = await fetch(coverUrl, { headers: h, signal: AbortSignal.timeout(12000) });
+        let imgRes = await fetch(coverUrl, { headers: h, signal: AbortSignal.timeout(12000) });
+        if (!imgRes.ok && referer) {
+          // Fallback sem referer se o CDN recusar
+          imgRes = await fetch(coverUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12000) });
+        }
         if (!imgRes.ok) return res.status(imgRes.status).send('Erro ao baixar capa');
         const ct = imgRes.headers.get('content-type') || 'image/jpeg';
         res.setHeader('Content-Type', ct);
-        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
         const buffer = await imgRes.arrayBuffer();
         return res.status(200).send(Buffer.from(buffer));
       }

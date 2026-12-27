@@ -3,13 +3,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const SOURCES = {
   mangadex: 'MangaDex',
   mangapill: 'MangaPill',
+  weebcentral: 'WeebCentral',
   mangakatana: 'MangaKatana',
   mangabuddy: 'MangaBuddy',
-  weebcentral: 'WeebCentral',
-  mangafire: 'MangaFire',
-  asurascans: 'Asura Scans',
-  mangadotnet: 'MangaDotNet',
-  atsumoe: 'AtsuMoe',
 };
 
 const REFERERS = {
@@ -17,7 +13,6 @@ const REFERERS = {
   mangakatana: 'https://mangakatana.com/',
   mangabuddy: 'https://comizy.io/',
   weebcentral: 'https://weebcentral.com/',
-  asurascans: 'https://asuracomic.net/',
 };
 
 // Caches simples em memória por instância Serverless
@@ -25,6 +20,7 @@ const searchCache = new Map();
 const detailCache = new Map();
 const chaptersCache = new Map();
 const pagesCache = new Map();
+const dexCoverCache = new Map();
 
 function unescapeHtml(s) {
   if (!s) return '';
@@ -73,7 +69,111 @@ async function fetchHtml(url, referer, extraHeaders = {}) {
   return res.text();
 }
 
-// --- 1. MangaPill ---
+// =========================================================================
+// 1. MangaDex
+// =========================================================================
+async function searchDex(q) {
+  const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(q)}&limit=25&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive`, {
+    headers: { 'User-Agent': 'HNReader/1.0' },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.data || []).map(it => {
+    const title = it.attributes?.title?.en || it.attributes?.title?.ja || Object.values(it.attributes?.title || {})[0] || 'Sem título';
+    const coverFile = it.relationships?.find(r => r.type === 'cover_art')?.attributes?.fileName;
+    if (coverFile) {
+      dexCoverCache.set(it.id, coverFile);
+    }
+    const cover = coverFile ? `https://uploads.mangadex.org/covers/${it.id}/${coverFile}.256.jpg` : '';
+    return {
+      id: it.id, sourceId: it.id, title, cover,
+      source: 'mangadex', sourceName: 'MangaDex',
+      coverProxy: `/capa?source=mangadex&id=${encodeURIComponent(it.id)}`
+    };
+  });
+}
+
+async function detailDex(id) {
+  const res = await fetch(`https://api.mangadex.org/manga/${id}?includes[]=cover_art`, {
+    headers: { 'User-Agent': 'HNReader/1.0' },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) throw new Error('Mangá não encontrado no MangaDex');
+  const d = await res.json();
+  const m = d.data;
+  const title = m.attributes?.title?.en || m.attributes?.title?.ja || Object.values(m.attributes?.title || {})[0] || id;
+  const desc = m.attributes?.description?.en || m.attributes?.description?.pt || Object.values(m.attributes?.description || {})[0] || '';
+  const coverFile = m.relationships?.find(r => r.type === 'cover_art')?.attributes?.fileName;
+  if (coverFile) {
+    dexCoverCache.set(id, coverFile);
+  }
+  const cover = coverFile ? `https://uploads.mangadex.org/covers/${id}/${coverFile}.256.jpg` : '';
+  return {
+    source: 'mangadex', sourceName: 'MangaDex',
+    id, title, cover, description: desc,
+    coverProxy: `/capa?source=mangadex&id=${encodeURIComponent(id)}`
+  };
+}
+
+async function chaptersDex(id, lang = 'en') {
+  const langParam = lang === 'pt-br' ? 'translatedLanguage[]=pt-br&translatedLanguage[]=pt' : 'translatedLanguage[]=en&translatedLanguage[]=pt-br';
+  let res = await fetch(`https://api.mangadex.org/manga/${id}/feed?limit=100&order[chapter]=asc&${langParam}&contentRating[]=safe&contentRating[]=suggestive`, {
+    headers: { 'User-Agent': 'HNReader/1.0' },
+    signal: AbortSignal.timeout(9000),
+  });
+  let data = await res.json();
+  let chs = data.data || [];
+  // Se não achar no idioma, busca sem filtro de idioma
+  if (!chs.length) {
+    res = await fetch(`https://api.mangadex.org/manga/${id}/feed?limit=100&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive`, {
+      headers: { 'User-Agent': 'HNReader/1.0' },
+      signal: AbortSignal.timeout(9000),
+    });
+    data = await res.json();
+    chs = data.data || [];
+  }
+  const rows = chs.map(c => {
+    const n = c.attributes?.chapter || '';
+    const title = c.attributes?.title ? `Capítulo ${n}: ${c.attributes.title}` : `Capítulo ${n || 'Especial'}`;
+    return {
+      id: c.id,
+      n: numberText(n || title),
+      title,
+      lang: c.attributes?.translatedLanguage || 'en',
+      pages: c.attributes?.pages || 0,
+      by: ''
+    };
+  });
+  rows.sort((a, b) => (parseFloat(a.n) || 0) - (parseFloat(b.n) || 0));
+  return rows;
+}
+
+async function pagesDex(chapterId) {
+  const res = await fetch(`https://api.mangadex.org/at-home/server/${chapterId}`, {
+    headers: { 'User-Agent': 'HNReader/1.0' },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) throw new Error('Não foi possível obter páginas do capítulo no MangaDex');
+  const d = await res.json();
+  const hash = d.chapter?.hash;
+  const files = d.chapter?.data || [];
+  return files.map(f => `${d.baseUrl}/data/${hash}/${f}`);
+}
+
+async function coverDex(id) {
+  let coverFile = dexCoverCache.get(id);
+  if (!coverFile) {
+    const d = await detailDex(id);
+    coverFile = dexCoverCache.get(id);
+  }
+  if (!coverFile) return '';
+  return `https://uploads.mangadex.org/covers/${id}/${coverFile}.256.jpg`;
+}
+
+// =========================================================================
+// 2. MangaPill
+// =========================================================================
 async function searchPill(q) {
   const html = await fetchHtml(`https://mangapill.com/search?q=${encodeURIComponent(q)}`, REFERERS.mangapill);
   const re = /<a href="\/manga\/(\d+)(?:\/[^"]*)?"[^>]*>[\s\S]*?<img [^>]*data-src="([^"]+)"[\s\S]*?<div class="[^"]*font-black[^"]*">([^<]+)<\/div>/g;
@@ -133,7 +233,9 @@ async function pagesPill(chapter) {
   return urls;
 }
 
-// --- 2. WeebCentral ---
+// =========================================================================
+// 3. WeebCentral
+// =========================================================================
 async function searchWC(q) {
   const html = await fetchHtml(`https://weebcentral.com/search/data?text=${encodeURIComponent(q)}&limit=24&offset=0`, REFERERS.weebcentral);
   const re = /<a href="https:\/\/weebcentral\.com\/series\/([^/]+)\/([^"]*)"[^>]*>[\s\S]*?<img [^>]*src="([^"]+)"[^>]*alt="([^"]*)"/g;
@@ -195,7 +297,9 @@ async function pagesWC(chapter) {
   return urls;
 }
 
-// --- 3. MangaKatana ---
+// =========================================================================
+// 4. MangaKatana
+// =========================================================================
 async function searchKatana(q) {
   const html = await fetchHtml(`https://mangakatana.com/?search=${encodeURIComponent(q)}&search_by=book_name`, REFERERS.mangakatana);
   const re = /<div class="item"[^>]*>[\s\S]*?<div class="wrap_img">\s*<a href="https:\/\/mangakatana\.com\/manga\/([^"]+)"[^>]*>[\s\S]*?<img src="([^"]+)"[\s\S]*?<h3 class="title">\s*<a[^>]*>([^<]+)<\/a>/g;
@@ -253,7 +357,9 @@ async function pagesKatana(chapter) {
     .filter(u => u.startsWith('http'));
 }
 
-// --- 4. MangaBuddy ---
+// =========================================================================
+// 5. MangaBuddy
+// =========================================================================
 async function searchBuddy(q) {
   const html = await fetchHtml(`https://mangabuddy.com/search?q=${encodeURIComponent(q)}`, REFERERS.mangabuddy);
   const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
@@ -322,38 +428,20 @@ async function pagesBuddy(chapter) {
   return pages.map(p => typeof p === 'string' ? p : p?.url).filter(u => u && u.startsWith('http'));
 }
 
-// --- 5. MangaDex (API oficial direta) ---
-async function searchDex(q) {
-  const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(q)}&limit=15&includes[]=cover_art`, {
-    headers: { 'User-Agent': 'LeitorMangaWeb/1.0' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.data || []).map(it => {
-    const title = it.attributes?.title?.en || it.attributes?.title?.ja || Object.values(it.attributes?.title || {})[0] || 'Sem título';
-    const coverFile = it.relationships?.find(r => r.type === 'cover_art')?.attributes?.fileName;
-    const cover = coverFile ? `https://uploads.mangadex.org/covers/${it.id}/${coverFile}.256.jpg` : '';
-    return {
-      id: it.id, sourceId: it.id, title, cover,
-      source: 'mangadex', sourceName: 'MangaDex',
-      coverProxy: cover || `/capa?source=mangadex&id=${encodeURIComponent(it.id)}`
-    };
-  });
-}
-
-// --- Despachante principal de busca ---
+// =========================================================================
+// Roteador Unificado de Fontes
+// =========================================================================
 async function search(source, q) {
   const key = `${source}:search:${q.toLowerCase()}`;
   if (searchCache.has(key)) return searchCache.get(key);
 
   let rows = [];
   switch (source) {
+    case 'mangadex': rows = await searchDex(q); break;
     case 'mangapill': rows = await searchPill(q); break;
     case 'weebcentral': rows = await searchWC(q); break;
     case 'mangakatana': rows = await searchKatana(q); break;
     case 'mangabuddy': rows = await searchBuddy(q); break;
-    case 'mangadex': rows = await searchDex(q); break;
     default: throw new Error(`Fonte não suportada: ${source}`);
   }
   searchCache.set(key, rows);
@@ -361,20 +449,20 @@ async function search(source, q) {
 }
 
 async function aggregateSearch(q) {
-  const sources = ['mangapill', 'weebcentral', 'mangakatana', 'mangabuddy', 'mangadex'];
+  const sources = ['mangadex', 'mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
   const results = await Promise.allSettled(sources.map(s => search(s, q).then(rows => ({ source: s, rows }))));
   const rows = [];
   let ok = 0;
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value.rows?.length) {
       ok++;
-      for (const row of r.value.rows.slice(0, 6)) {
+      for (const row of r.value.rows.slice(0, 20)) {
         rows.push(row);
       }
     }
   }
   if (ok === 0) throw new Error('Nenhum mangá encontrado nas fontes externas.');
-  return { total: rows.len || rows.length, page: 0, size: rows.length, rows };
+  return { total: rows.length, page: 0, size: rows.length, rows };
 }
 
 async function detail(source, id) {
@@ -382,6 +470,7 @@ async function detail(source, id) {
   if (detailCache.has(key)) return detailCache.get(key);
   let res;
   switch (source) {
+    case 'mangadex': res = await detailDex(id); break;
     case 'mangapill': res = await detailPill(id); break;
     case 'weebcentral': res = await detailWC(id); break;
     case 'mangakatana': res = await detailKatana(id); break;
@@ -397,6 +486,7 @@ async function chapters(source, id) {
   if (chaptersCache.has(key)) return chaptersCache.get(key);
   let res;
   switch (source) {
+    case 'mangadex': res = await chaptersDex(id); break;
     case 'mangapill': res = await chaptersPill(id); break;
     case 'weebcentral': res = await chaptersWC(id); break;
     case 'mangakatana': res = await chaptersKatana(id); break;
@@ -412,6 +502,7 @@ async function pages(source, chapter) {
   if (pagesCache.has(key)) return pagesCache.get(key);
   let res;
   switch (source) {
+    case 'mangadex': res = await pagesDex(chapter); break;
     case 'mangapill': res = await pagesPill(chapter); break;
     case 'weebcentral': res = await pagesWC(chapter); break;
     case 'mangakatana': res = await pagesKatana(chapter); break;
@@ -422,15 +513,13 @@ async function pages(source, chapter) {
   return res;
 }
 
-// Combina capítulos de múltiplas fontes
 async function chaptersAll(id, preferredSource, lang = 'en', fill = true) {
-  const activeSources = ['mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
+  const activeSources = ['mangadex', 'mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
   const editions = [];
   const errors = {};
 
   await Promise.all(activeSources.map(async (s) => {
     try {
-      // Procura primeiro pelo título ou id
       const chs = await chapters(s, id).catch(() => null);
       if (chs && chs.length) {
         editions.push({ source: s, sourceName: SOURCES[s], reference: id, chapters: chs });
@@ -440,7 +529,6 @@ async function chaptersAll(id, preferredSource, lang = 'en', fill = true) {
     }
   }));
 
-  // Se a fonte preferida estiver disponível, coloca primeiro
   if (preferredSource) {
     const idx = editions.findIndex(e => e.source === preferredSource);
     if (idx > 0) {
@@ -482,9 +570,9 @@ async function chaptersAll(id, preferredSource, lang = 'en', fill = true) {
 
   return {
     id,
-    langs: ['en'],
+    langs: ['en', 'pt-br'],
     lang: 'en',
-    recommended: editions[0]?.source || 'mangapill',
+    recommended: editions[0]?.source || 'mangadex',
     sources: editions.map(e => ({
       id: e.source,
       name: e.sourceName,
@@ -509,5 +597,6 @@ module.exports = {
   chapters,
   pages,
   chaptersAll,
+  coverDex,
   unescapeHtml,
 };
