@@ -32,6 +32,117 @@ async function image(res, from, cache) {
   return res.status(200).send(Buffer.from(await from.arrayBuffer()));
 }
 
+function canonKey(row) {
+  const n = row.n != null ? String(row.n).trim() : '';
+  if (n) {
+    const f = parseFloat(n);
+    return `n:${Number.isInteger(f) ? f : f.toFixed(1).replace(/\.0$/, '')}`;
+  }
+  const t = (row.title || '').trim().toLowerCase().slice(0, 80);
+  if (t) return `t:${t}`;
+  return `id:${row.source}:${row.id}`;
+}
+
+async function combineForCatalog(m, preferredSource, wantLang = 'en', fill = true) {
+  const names = [m.title, m.title_en, m.title_ja].filter(Boolean);
+  const title = names[0];
+
+  const dexResult = await dex.forCatalog(m, wantLang, fill).catch(() => null);
+
+  const editions = [];
+  if (dexResult && dexResult.chapters?.length) {
+    editions.push({
+      source: 'mangadex',
+      sourceName: 'MangaDex',
+      reference: dexResult.sources?.[0]?.ref || '',
+      chapters: dexResult.chapters,
+      langs: dexResult.langs || ['en'],
+      lang: dexResult.lang || 'en',
+    });
+  }
+
+  const extSources = ['mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
+  await Promise.all(extSources.map(async (s) => {
+    try {
+      const results = await sources.search(s, title).catch(() => []);
+      if (results && results[0]) {
+        const match = results.find(r => r.title.toLowerCase().startsWith(title.toLowerCase())) || results[0];
+        const chs = await sources.chapters(s, match.id, wantLang).catch(() => []);
+        if (chs && chs.length) {
+          editions.push({
+            source: s,
+            sourceName: sources.SOURCES[s],
+            reference: match.id,
+            chapters: chs.map(c => ({ ...c, source: s, sourceName: sources.SOURCES[s] })),
+            langs: ['en'],
+            lang: 'en',
+          });
+        }
+      }
+    } catch {}
+  }));
+
+  if (preferredSource) {
+    const idx = editions.findIndex(e => e.source === preferredSource);
+    if (idx > 0) {
+      const [fav] = editions.splice(idx, 1);
+      editions.unshift(fav);
+    }
+  } else {
+    editions.sort((a, b) => b.chapters.length - a.chapters.length);
+  }
+
+  const chosen = new Map();
+  for (const ed of editions) {
+    for (const c of ed.chapters) {
+      const key = canonKey(c);
+      if (!chosen.has(key)) {
+        chosen.set(key, {
+          ...c,
+          canon: key,
+          source: ed.source,
+          sourceName: ed.sourceName,
+          others: [],
+        });
+      } else {
+        const item = chosen.get(key);
+        if (!item.others.some(o => o.source === ed.source && o.id === c.id)) {
+          item.others.push({
+            source: ed.source,
+            sourceName: ed.sourceName,
+            id: c.id,
+            lang: c.lang || 'en',
+            pages: c.pages || 0,
+            by: c.by || '',
+          });
+        }
+      }
+    }
+  }
+
+  const combined = Array.from(chosen.values());
+  combined.sort((a, b) => (parseFloat(a.n) || 0) - (parseFloat(b.n) || 0));
+
+  return {
+    id: m.id,
+    langs: ['en', 'pt-br'],
+    lang: wantLang,
+    recommended: editions[0]?.source || 'mangapill',
+    sources: editions.map(e => ({
+      id: e.source,
+      name: e.sourceName,
+      ref: e.reference,
+      langs: e.langs,
+      lang: e.lang,
+      count: e.chapters.length,
+      preferred: e.source === preferredSource,
+    })),
+    chapters: combined,
+    official: dexResult?.official || [],
+    errors: {},
+  };
+}
+
 module.exports = async function handler(req, res) {
   const parsed = url.parse(req.url, true);
   let pathname = parsed.pathname || '';
@@ -94,10 +205,12 @@ module.exports = async function handler(req, res) {
       }
 
       case '/api/chapters-all': {
-        // Os ids do catálogo são do MyAnimeList: só o MangaDex sabe ligá-los aos seus.
         const m = catalog.one(q.id);
         if (!m) return res.status(404).json({ error: 'Título não encontrado' });
-        const data = await dex.forCatalog(m, String(q.lang || '').trim().toLowerCase(), q.fill !== '0');
+        const wantLang = String(q.lang || '').trim().toLowerCase() || 'en';
+        const fill = q.fill !== '0';
+        const preferredSource = String(q.source || '').trim().toLowerCase() || null;
+        const data = await combineForCatalog(m, preferredSource, wantLang, fill);
         res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).json(data);
       }

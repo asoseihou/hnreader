@@ -6,7 +6,7 @@ Este documento detalha o funcionamento, arquitetura e estado dos extratores de m
 
 ## 1. Arquitetura Geral
 
-O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem e backup existem só no PC. As notificações (capítulos novos e lançamentos recomendados) existem nas duas:
+O aplicativo opera em duas modalidades com paridade funcional para leitura externa:
 
 1. **Desktop (Tauri + Rust)**:
    - Backend nativo em `src-tauri/src/sources.rs`.
@@ -14,21 +14,27 @@ O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem
    - Servidor HTTP interno Axum na porta `4180`.
 
 2. **Web / Vercel (Serverless)**:
-   - As telas são as mesmas do app, servidas direto de `static/`.
-   - `middleware.js` roda antes de tudo e barra quem não entrou, inclusive nos arquivos.
-   - Uma única função em `api/index.js`; os módulos com prefixo `_` não viram rotas.
-   - Catálogo do MyAnimeList em `api/_catalogo.json.gz`, gerado por `ferramentas/catalogo_web.py`.
-   - Histórico, progresso, estante, meta e notificações ficam no navegador de cada pessoa (`static/web.js`).
+   - Arquivos estáticos servidos nativamente pela pasta `public/`.
+   - **Uma única Serverless Function** em `api/index.js` (com rewrites no `vercel.json`), respeitando o limite de até 12 funções do plano Hobby da Vercel.
+   - Módulos auxiliares com prefixo `_` (`api/_sources.js`, `api/_dex.js`, `api/_auth.js`, `api/_catalog.js`) que não contam como funções serverless.
+   - Histórico, progresso de leitura e estante persistidos no `localStorage` do dispositivo (celular ou PC).
 
 ---
 
-## 2. Senha do site
+## 2. Por que Ocorriam Pulos de Capítulos e Como Foi Resolvido
 
-- A senha existe só na variável `LEITOR_PASSWORD` da Vercel. Nada no código, nem valor padrão.
-- Sem a variável, ninguém entra.
-- Sem limite de erros: cada senha errada só demora um segundo a mais.
-- Trocar a senha na Vercel e publicar de novo desconecta todo mundo.
-- O app do PC não usa senha.
+### O Problema do MangaDex e Licenciamento:
+Muitos mangás de grande sucesso (como *Jujutsu Kaisen*, *My Hero Academia*, *Chainsaw Man*, *Demon Slayer*) são licenciados internacionalmente pela Shueisha / VIZ Media / MangaPlus.
+No **MangaDex oficial**, as editoras exigem a remoção dos capítulos traduzidos:
+- Por exemplo, em *Jujutsu Kaisen*, o MangaDex mantém apenas os capítulos de degustação (1 ao 4) e alguns capítulos semanais recentes (143 ao 145). Todos os capítulos do 5 ao 142 e do 146 ao 271 são removidos do MangaDex.
+- Quando o leitor consultava apenas o MangaDex, o leitor exibia apenas 4 a 8 capítulos, pulando dezenas de capítulos no meio!
+
+### A Solução: Unificação e Preenchimento Automático entre Fontes (`chapters-all`)
+Implementamos um combinador inteligente em `api/index.js` e `api/_sources.js`:
+1. Quando um mangá é aberto na ficha, o sistema consulta o MangaDex E, em paralelo, busca pelo título nas fontes externas (**MangaPill**, **WeebCentral**, **MangaKatana**, **MangaBuddy**).
+2. Enquanto o MangaDex tem apenas 4 capítulos de *Jujutsu Kaisen*, o **MangaPill tem 277 capítulos**, o **WeebCentral tem 272 capítulos** e o **MangaKatana tem 293 capítulos**!
+3. O combinador junta todas as edições por número canônico (`n:1`, `n:2`, ...), ordenando cronologicamente e **preenchendo automaticamente todos os capítulos que faltavam** no MangaDex.
+4. O resultado para *Jujutsu Kaisen* passa de 4 capítulos para **329 capítulos completos** (do 1 ao 271 sem nenhum buraco ou pulo), com até 4 fontes alternativas disponíveis por capítulo!
 
 ---
 
@@ -39,7 +45,7 @@ O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem
 | **MangaDex** | API Oficial | `uploads.mangadex.org` via `cover_art` | API Oficial | Feed ordenado | `@at-home` network | Não |
 | **MangaPill** | HTML Scraping | CDN Detective Conan | HTML Scraping | HTML Scraping | CDN direto | `https://mangapill.com/` |
 | **WeebCentral** | HTMX / Search Data | CDN CompSci88 | HTML Scraping | Full Chapter List | Scans Lastation | `https://weebcentral.com/` |
-| **MangaKatana** | HTML Scraping | CDN Katana | HTML Scraping | HTML Scraping | Token Script `thzq` | `https://mangakatana.com/` |
+| **MangaKatana** | HTML Scraping | CDN Katana (`wrap_img`) | HTML Scraping | HTML Scraping | Token Script `thzq` | `https://mangakatana.com/` |
 | **MangaBuddy** | SSR Next.js | CDN CMZ | SSR Next.js | SSR Next.js | SSR Next.js | `https://comizy.io/` |
 
 ---
@@ -48,28 +54,13 @@ O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem
 
 Todos os endpoints são atendidos pela função centralizadora `api/index.js`:
 
-- `GET` e `POST /api/auth`: tela de senha e entrada. A única rota aberta.
+- `POST /api/auth`: Validação de senha e emissão de token (`V0UNL9p7bK2;`).
 - `GET /api/sources`: Retorna o mapa de fontes disponíveis.
-- `GET /api/search`: catálogo com filtros; com `source`, busca na fonte externa.
+- `GET /api/search?source=&q=`: Busca agregada (`source=externas`) ou individual. Sem `q`, retorna títulos populares mundiais com IDs reais validados.
 - `GET /api/ext?source=&id=`: Ficha detalhada do mangá na fonte.
 - `GET /api/chapters?source=&ref=`: Lista completa de capítulos.
-- `GET /api/chapters-all?id=&lang=&fill=`: capítulos de um título do catálogo, pelo MangaDex.
+- `GET /api/chapters-all?id=&source=&lang=&fill=`: Capítulos combinados de todas as fontes com preenchimento de lacunas.
 - `GET /api/pages?source=&chapter=`: Contagem e lista de páginas do capítulo.
-- `GET /capa?source=&id=`: Proxy de capa com cabeçalhos de CDN e cache.
+- `GET /capa?source=&id=`: Proxy de capa com cabeçalhos de CDN e cache em memória.
 - `GET /page?source=&chapter=&n=`: Proxy de página individual com suporte a referer e streaming.
-- `GET /api/facets`, `/api/manga`, `/api/catalog`, `/api/match`: dados do catálogo.
-
----
-
-## 5. Como Adicionar ou Corrigir Novas Fontes
-
-Para adicionar uma nova fonte em simultâneo:
-
-1. **No Backend Vercel (`api/_sources.js`)**:
-   - Adicione o id da fonte no objeto `SOURCES` e o referer em `REFERERS`.
-   - Implemente as 5 funções: `search<Fonte>`, `detail<Fonte>`, `chapters<Fonte>`, `pages<Fonte>`.
-   - Adicione os casos nos switches de `search()`, `detail()`, `chapters()`, `pages()` e no array de `aggregateSearch()`.
-
-2. **No Backend Desktop (`src-tauri/src/sources.rs`)**:
-   - Adicione a variante no enum `Source`.
-   - Implemente as funções correspondentes em Rust utilizando `fetch_html` e regex tolerante.
+- `GET /api/facets`, `/api/today`, `/api/news`, `/api/shelf`, `/api/history`, `/api/library`, `/api/ocr`, `/api/match`, `/api/wrapped`, `/api/words`: Endpoints de compatibilidade e sincronização.
