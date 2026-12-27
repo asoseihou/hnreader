@@ -134,7 +134,7 @@ async function explore(signal,_,q){
   const extSection=other?.rows?.length?[el('h2',{textContent:'Nas fontes externas'}),el('div',{className:'grid'},...other.rows.slice(0,24).map(extCard))]:null
   const extEmpty=s.external&&!term?el('p',{textContent:'Digite um título para buscar nas fontes externas.'}):s.external&&!s.rows.length?el('p',{textContent:'Nenhum resultado encontrado.'}):null
   show(signal,home&&frontPage(past,s.rows),home&&goalBox(today),...(home&&news.rows.length?newsBox(news.rows):[]),home&&past.length>1&&el('h2',{textContent:'Lendo agora'}),home&&past.length>1&&el('div',{className:'grid'},...past.slice(1,8).map(historyCard)),
-    home&&el('h2',{textContent:'Para explorar'}),s.form,extEmpty,s.total,grid,s.pager,home&&extQuick(),extSection)
+    home&&el('h2',{textContent:'Para explorar'}),s.form,extEmpty,s.total,grid,s.pager,home&&extQuick(),...(extSection||[]))
 }
 function goalBox(t){
   const box=el('section',{className:'goal'}),draw=()=>{
@@ -204,6 +204,9 @@ async function indexPage(signal,_,q){
 const chapterLabel=c=>(c.n?'Cap. '+c.n:'Único')+(c.title?' · '+c.title:'')
 const out=(href,...kids)=>el('a',{href,target:'_blank',rel:'noopener noreferrer'},...kids)
 const chaptersOf=(source,ref,lang,signal)=>api('/api/chapters',{source,ref,lang,...(prefs.fill?{fill:1}:{})},signal)
+// "Só esta fonte": sem isso, a fonte escolhida é a preferida e as outras completam o que falta.
+const onlyBox=redraw=>{const c=el('input',{type:'checkbox',checked:!!prefs.only,onchange:()=>{prefs.only=c.checked;savePrefs();redraw()}});return el('label',{className:'tick'},c,'Só esta fonte')}
+const onlyFrom=(list,source)=>!prefs.only?list:list.flatMap(c=>{if(c.url||c.source===source)return [c];const o=(c.others||[]).find(o=>o.source===source);return o?[{...c,...o}]:[]})
 const fillBox=redraw=>{const c=el('input',{type:'checkbox',checked:prefs.fill!==false,onchange:()=>{prefs.fill=c.checked;savePrefs();redraw()}});return el('label',{className:'tick'},c,'Completar com inglês')}
 const pickLang=(langs,want)=>[want,prefs.lang,'pt-br','en'].find(l=>l&&langs.includes(l))||langs[0]
 async function manga(signal,[id]){
@@ -217,7 +220,7 @@ async function manga(signal,[id]){
       el('div',{className:'row'},select(LISTS,m.list,'Estante',async v=>{try{await post('/api/list',{id:m.id,list:v});flash('Estante atualizada')}catch(e){flash(e.message)}})),
       online)))
   sources??=await api('/api/sources',null,signal)
-  let source=m.progress?.source||prefs.source||'mangadex',avail=[],seq=0
+  let source=prefs.only&&prefs.source||m.progress?.source||prefs.source||'mangadex',avail=[],seq=0
   if(!sources[source])source=Object.keys(sources)[0]||'mangadex'
   // O seletor continua disponível mesmo quando a fonte atual falha.
   const from=()=>{
@@ -226,11 +229,12 @@ async function manga(signal,[id]){
     if(!opts[source])opts[source]=sources[source]||source
     return select(opts,source,'Fonte',v=>{source=v;prefs.source=v;savePrefs();load()})
   }
+  const only=()=>Object.keys(sources).length>1?onlyBox(()=>{if(prefs.only){prefs.source=source;savePrefs()}load()}):null
   // O idioma também fica na tela durante a espera e nos erros.
   let langs=[],lang='',picked=''
   const empty=new Set()
   const pick=()=>langs.length>1?select(Object.fromEntries(langs.map(l=>[l,langName(l)])),lang,'Idioma',l=>{picked=lang=prefs.lang=l;savePrefs();load()}):null
-  const loading=()=>online.replaceChildren(el('div',{className:'row'},from(),pick(),el('p',{textContent:'Procurando capítulos…'})))
+  const loading=()=>online.replaceChildren(el('div',{className:'row'},from(),only(),pick(),el('p',{textContent:'Procurando capítulos…'})))
   async function load(){
     const mine=++seq;loading()
     try{
@@ -240,13 +244,12 @@ async function manga(signal,[id]){
       avail=r.sources||[]
       const ids=avail.map(a=>a.id)
       const preferred=[source,prefs.source,m.progress?.source].find(s=>s&&ids.includes(s))||r.recommended||ids[0]||source
-      source=preferred
-      if(prefs.source!==source){prefs.source=source;savePrefs()}
+      if(!prefs.only)source=preferred
       lang=r.lang||pickLang(r.langs||[],want)||want||'en'
       if(want&&lang!==want)empty.add(want)
       if(picked&&lang!==picked)flash(`Sem capítulos em ${langName(picked)}. Mostrando ${langName(lang)}.`)
       picked='';langs=(r.langs||[]).filter(l=>l===lang||!empty.has(l))
-      const all=r.chapters||[],list=all.filter(c=>!c.url),p=m.progress
+      const all=onlyFrom(r.chapters||[],source),list=all.filter(c=>!c.url),p=m.progress
       const resume=p&&(list.find(c=>p.canon&&c.canon===p.canon)||list.find(c=>c.source===p.source&&c.id===p.chapter)||list.find(c=>c.id===p.chapter))
       const done=new Set(m.read.done||[])
       for(const c of list){if(done.has(c.id))done.add(c.canon)}
@@ -268,7 +271,7 @@ async function manga(signal,[id]){
       const officialBox=none?el('section',{className:'where'},el('strong',{textContent:'Onde ler com licença'}),el('p',{textContent:'Nenhum capítulo em português ou inglês encontrado agora.'}),
         el('div',{className:'row'},...r.official.map(o=>{const a=out(o.url,o.name);a.className='go';return a}))):null
       online.replaceChildren(...[officialBox,
-        el('div',{className:'row'},from(),pick(),lang!=='en'&&langs.includes('en')?fillBox(load):null,
+        el('div',{className:'row'},from(),only(),pick(),lang!=='en'&&langs.includes('en')?fillBox(load):null,
           next?el('a',{className:'go',href:link('ler',next.source||source,id,next.lang||lang,next.id),textContent:after?`Continuar em ${chapterLabel(after)}`:resume?`Continuar ${chapterLabel(resume)}, p. ${p.page+1}`:'Começar a ler'}):null,until),
         p||done.size?whereBox(p,list,resume,{seen:Object.fromEntries(list.filter(c=>seenOf(c)).map(c=>[c.canon,seenOf(c)]))},done):null,
         all.length?el('ul',{className:'chapters'},...all.map(c=>{
@@ -276,12 +279,12 @@ async function manga(signal,[id]){
           return el('li',{},c.url?out(c.url,el('span',{textContent:chapterLabel(c)}),el('small',{textContent:`Oficial, abre em ${c.by}`})):
             el('a',{href:link('ler',c.source,id,c.lang||lang,c.id),className:c===resume?'now':isRead?'done':''},el('span',{textContent:chapterLabel(c)}),
               el('small',{textContent:`${isRead?'Lido · ':''}${c.lang!==lang?langName(c.lang)+' · ':''}${c.sourceName||sources[c.source]||c.source}${c.by?' · '+c.by:''} · ${c.pages} p.`})))
-        })):el('div',{},el('p',{textContent:avail.length?'Nenhum capítulo legível neste idioma.':'Nenhuma fonte com capítulos disponíveis para este título agora.'}),el('button',{textContent:'Tentar de novo',onclick:load})),
-        avail.length>1||list.length?el('p',{className:'dim',textContent:`Capítulos combinados de ${avail.map(a=>a.name).join(', ')}. Cada capítulo abre na fonte indicada.`}):(!all.length&&why?el('p',{className:'dim',textContent:why}):null),
+        })):el('div',{},el('p',{textContent:prefs.only&&r.chapters?.length?`${sources[source]||source} não tem capítulos deste título neste idioma. Desmarque “Só esta fonte” para ver as outras.`:avail.length?'Nenhum capítulo legível neste idioma.':'Nenhuma fonte com capítulos disponíveis para este título agora.'}),el('button',{textContent:'Tentar de novo',onclick:load})),
+        !prefs.only&&(avail.length>1||list.length)?el('p',{className:'dim',textContent:`Capítulos combinados de ${avail.map(a=>a.name).join(', ')}. Cada capítulo abre na fonte indicada.`}):(!all.length&&why?el('p',{className:'dim',textContent:why}):null),
         shops].filter(Boolean))
     }catch(e){
       if(signal.aborted||mine!==seq)return
-      online.replaceChildren(el('div',{className:'row'},from(),pick(),el('button',{textContent:'Tentar de novo',onclick:load})),el('p',{textContent:e.message}))
+      online.replaceChildren(el('div',{className:'row'},from(),only(),pick(),el('button',{textContent:'Tentar de novo',onclick:load})),el('p',{textContent:e.message}))
     }
   }
   await load()
@@ -397,7 +400,7 @@ async function readOnline(signal,[source,id,lang,chapter]){
   // Tenta a fonte clicada primeiro; se ela falhar, usa outra fonte que tenha o mesmo capítulo.
   const cands=[],seen=new Set(),add=x=>{if(!x)return;const k=x.source+'\0'+x.id;if(!seen.has(k)){seen.add(k);cands.push(x)}}
   add(clicked)
-  if(canon)for(const c of all)if(c.canon===canon){add(at0(c.source,c.id));for(const o of c.others||[])add(at0(o.source,o.id))}
+  if(canon&&!prefs.only)for(const c of all)if(c.canon===canon){add(at0(c.source,c.id));for(const o of c.others||[])add(at0(o.source,o.id))}
   let chosen=null,info=null,fail=[]
   for(const x of cands){
     try{const got=await api('/api/pages',{source:x.source,chapter:x.id},signal);if(!got.count)throw Error('Capítulo sem páginas.');chosen=x;info=got;break}
@@ -405,11 +408,11 @@ async function readOnline(signal,[source,id,lang,chapter]){
   }
   if(signal.aborted)return
   if(!chosen)throw Error(fail[0]?`Não foi possível abrir este capítulo. ${fail[0]}`:'Nenhuma fonte disponível para este capítulo agora.')
-  const idx=canonRow?all.indexOf(canonRow):-1
+  const nav=onlyFrom(all,chosen.source),idx=canonRow?nav.findIndex(c=>c.canon===canonRow.canon):-1
   open({key:'mal:'+id,source:chosen.source,chapter:chosen.id,lang:chosen.lang,label,canon,
     title:nameOf(m)+` (${[chosen.by,sources?.[chosen.source]||chosen.source].filter(Boolean).join(', ')})`,back:link('m',id),
     img:info.img,pages:pageList(info,chosen.source,chosen.id),
-    list:all.map(x=>[link('ler',x.source,id,x.lang||lang,x.id),chapterLabel(x)]),index:idx,n:idx+1,total:all.length,
+    list:nav.map(x=>[link('ler',x.source,id,x.lang||lang,x.id),chapterLabel(x)]),index:idx,n:idx+1,total:nav.length,
     scroll:['Manhwa','Manhua'].includes(m.type)},p)
 }
 async function readExt(signal,[source,id,chapter]){
