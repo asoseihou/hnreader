@@ -623,6 +623,7 @@ document.addEventListener('keydown',e=>{
 })
 addEventListener('resize',refit)
 addEventListener('pagehide',()=>saveProgress(true))
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveProgress(true)})
 $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
 addEventListener('hashchange',route)

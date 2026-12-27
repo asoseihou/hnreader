@@ -1,13 +1,14 @@
 // Só no site: estante, progresso e meta ficam no navegador de cada pessoa, com as regras de store.rs.
 // O login grava o cookie leitor_web; no app do PC ele não existe e este arquivo não faz nada.
-if(/(?:^|; )leitor_web=1/.test(document.cookie)){
+const isWeb = /(?:^|; )leitor_web=1/.test(document.cookie) || localStorage.getItem('leitor_web') === '1' || !['127.0.0.1','localhost','tauri.localhost'].includes(location.hostname) || location.hostname.endsWith('vercel.app');
+if(isWeb){
   const KEY='leitor_dados',day=(d=new Date())=>d.toLocaleDateString('en-CA'),now=()=>Date.now()/1000
   const read=()=>({list:{},prog:{},seen:{},done:{},news:{},known:{},refs:{},checked:0,goal:0,...JSON.parse(localStorage.getItem(KEY)||'{}')})
   const save=d=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch{throw Error('O navegador está sem espaço para guardar seu progresso.')}}
   if(!localStorage.getItem(KEY)){
     // leituras da primeira versão do site
     const d=read();for(const h of JSON.parse(localStorage.getItem('leitor_hist')||'[]'))d.prog[h.key]={...h,updated:h.time/1000}
-    save(d);for(const k of ['leitor_hist','leitor_prog','leitor_shelf','leitor_token'])localStorage.removeItem(k)
+    save(d);for(const k of ['leitor_hist','leitor_prog','leitor_shelf'])localStorage.removeItem(k)
   }
   const malId=k=>k.startsWith('mal:')?+k.slice(4):null
   async function titles(rows,id,signal){
