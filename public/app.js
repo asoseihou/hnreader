@@ -345,10 +345,13 @@ async function extDetail(signal,[source,id]){
 
 // ---------- estante e histórico ----------
 async function shelf(signal){
-  const rows=await api('/api/shelf',null,signal)
+  let rows=await api('/api/shelf',null,signal).catch(()=>[])
+  if(!rows||!rows.length){
+    try{rows=JSON.parse(localStorage.getItem('leitor_shelf')||'[]')}catch{}
+  }
   show(signal,el('h1',{textContent:'Minha estante'}),!rows.length&&el('p',{textContent:'Vazia. Abra um título e escolha uma lista.'}),
     ...Object.entries(LISTS).flatMap(([k,name])=>{const list=rows.filter(r=>r.list===k)
-      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link('m',r.id),nameOf(r)||'Fora do catálogo',r.pages?`${r.label} · ${whereIs(r)}`:r.type||'',coverOf(r.id,r.cover),r.pages&&r)))]:[]}))
+      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link(r.source?'ext':'m',r.source||r.id,r.sourceId||r.id),nameOf(r)||r.title||'Sem título',r.pages?`${r.label} · ${whereIs(r)}`:r.type||'',r.coverProxy||coverOf(r.id,r.cover),r.pages&&r)))]:[]}))
 }
 async function history_(signal){
   let rows=await api('/api/history',null,signal).catch(()=>[])
