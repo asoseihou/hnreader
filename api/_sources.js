@@ -370,17 +370,39 @@ async function search(source, q) {
 async function aggregateSearch(q) {
   const sources = ['mangadex', 'mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
   const results = await Promise.allSettled(sources.map(s => search(s, q).then(rows => ({ source: s, rows }))));
-  const rows = [];
+  const bySource = [];
   let ok = 0;
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value.rows?.length) {
       ok++;
-      for (const row of r.value.rows.slice(0, 20)) {
-        rows.push(row);
-      }
+      bySource.push(r.value.rows);
     }
   }
   if (ok === 0) throw new Error('Nenhum mangá encontrado nas fontes externas.');
+
+  // Intercala os resultados das fontes (round-robin)
+  const rows = [];
+  const maxLen = Math.max(...bySource.map(list => list.length));
+  for (let i = 0; i < maxLen; i++) {
+    for (const list of bySource) {
+      if (list[i]) rows.push(list[i]);
+    }
+  }
+
+  // Prioriza títulos que batem exatamente ou começam pelo termo
+  const term = q.trim().toLowerCase();
+  rows.sort((a, b) => {
+    const aTitle = (a.title || '').toLowerCase();
+    const bTitle = (b.title || '').toLowerCase();
+    const aExact = aTitle === term;
+    const bExact = bTitle === term;
+    if (aExact !== bExact) return aExact ? -1 : 1;
+    const aStarts = aTitle.startsWith(term);
+    const bStarts = bTitle.startsWith(term);
+    if (aStarts !== bStarts) return aStarts ? -1 : 1;
+    return 0;
+  });
+
   return { total: rows.length, page: 0, size: rows.length, rows };
 }
 

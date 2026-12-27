@@ -1376,6 +1376,19 @@ pub fn aggregate_search(q: &str) -> R<Value> {
     if ok == 0 {
         return Err(last_err.unwrap_or_else(|| E::Unavailable("Nenhum mangá encontrado nas fontes externas.".into())));
     }
+    let folded_term = q.trim().to_lowercase();
+    rows.sort_by(|a, b| {
+        let a_t = a.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let b_t = b.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let a_exact = a_t == folded_term;
+        let b_exact = b_t == folded_term;
+        if a_exact != b_exact {
+            return b_exact.cmp(&a_exact);
+        }
+        let a_starts = a_t.starts_with(&folded_term);
+        let b_starts = b_t.starts_with(&folded_term);
+        b_starts.cmp(&a_starts)
+    });
     let total = rows.len();
     Ok(json!({"total": total, "page": 0, "size": total, "rows": rows}))
 }
