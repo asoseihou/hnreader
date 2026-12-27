@@ -179,6 +179,14 @@ module.exports = async function handler(req, res) {
       case '/api/catalog':
         return res.status(200).json(catalog.many(String(q.ids || '').split(',')));
 
+      case '/api/ref': {
+        const m = catalog.one(q.id);
+        return m ? res.status(200).json({ ref: await dex.find(m) }) : res.status(404).json({ error: 'Título não encontrado' });
+      }
+
+      case '/api/releases':
+        return res.status(200).json(await dex.releases(String(q.refs || '').split(',').filter(Boolean)));
+
       case '/api/match':
         return res.status(200).json(req.method === 'POST' ? catalog.recommend(req.body?.picks, req.body?.known) : catalog.pairs());
 

@@ -122,5 +122,64 @@ async function dataPage(signal){
     el('p',{textContent:'Essas cópias ficam neste computador. Exporte de vez em quando para um pendrive ou outro lugar.'}),
     el('div',{className:'row'},el('a',{className:'go',href:'/backup',textContent:'Exportar'}),file,el('button',{textContent:'Restaurar de um arquivo',onclick:()=>file.click()})),
     el('h2',{textContent:'Capítulos novos'}),el('p',{textContent:'Os títulos em Lendo são verificados a cada 6 horas com o leitor aberto. A primeira verificação só memoriza o que já existe.'}),
-    el('button',{textContent:'Verificar agora',onclick:async()=>{try{await post('/api/news',{});flash('Verificando. As novidades aparecem em Explorar.')}catch(e){flash(e.message)}}}))
+    el('button',{textContent:'Verificar agora',onclick:async()=>{try{await post('/api/news',{});flash('Verificando. As novidades aparecem em Avisos.')}catch(e){flash(e.message)}}}))
+}
+
+// ---------- avisos ----------
+// Site da edição original -> editora. É o único sinal de editora que o MangaDex traz.
+const EDITORAS={Shueisha:'shonenjumpplus.com shonenjump.com tonarinoyj.jp youngjump.jp ynjn.jp s-manga.net shueisha.co.jp',Kodansha:'pocket.shonenmagazine.com comic-days.com yanmaga.jp shonen-sirius.com kodansha.co.jp',
+  Shogakukan:'sunday-webry.com websunday.net gekkansunday.net manga-one.com bigcomics.jp corocoro.jp shogakukan.co.jp',Kadokawa:'comic-walker.com kadokawa.co.jp','Square Enix':'manga-up.com ganganonline.com square-enix.com',
+  Hakusensha:'hanayume.com younganimal.com hakusensha.co.jp','Akita Shoten':'youngchampion.jp championcross.jp akitashoten.co.jp',Futabasha:'futabanet.jp comic-action.com futabasha.co.jp',Shinchosha:'kuragebunch.com shinchosha.co.jp',
+  'Mag Garden':'magcomi.com',Overlap:'comic-gardo.com',Ichijinsha:'ichijinsha.co.jp ichicomi.com','Hobby Japan':'firecross.jp','TO Books':'to-corona-ex.com',AlphaPolis:'alphapolis.co.jp','Earth Star':'comic-earthstar.com',
+  'Shonen Gahosha':'shonengahosha.co.jp',Nihonbungeisha:'nihonbungeisha.co.jp',Kakao:'page.kakao.com',Naver:'comic.naver.com series.naver.com webtoons.com'}
+function editora(raw){
+  let host;try{host=new URL(raw).hostname}catch{return ''}
+  return Object.keys(EDITORAS).find(k=>EDITORAS[k].split(' ').some(d=>host===d||host.endsWith('.'+d)))||''
+}
+// Cada lançamento entra no motivo mais forte: autor já lido, editora já lida ou etiquetas parecidas.
+function recommend({read,fresh,known},langs){
+  const skip=new Set([...known.map(String),...read.map(m=>m.id)]),year=new Date().getFullYear()
+  const authors=new Map(read.flatMap(m=>m.authors.map(a=>[a.id,a.name]))),pubs=new Set(read.map(m=>editora(m.raw)).filter(Boolean))
+  const count=list=>{const n={};for(const t of list.flatMap(m=>m.tags))n[t]=(n[t]||0)+1;return n},mine=count(read),freq=count(fresh)
+  const weight=t=>(mine[t]||0)/read.length*Math.log(fresh.length/freq[t]),out={autor:[],editora:[],parecido:[]}
+  for(const m of fresh){
+    if(skip.has(m.id)||m.mal&&skip.has(String(m.mal))||m.year&&m.year<year-1)continue
+    const score=m.tags.reduce((s,t)=>s+weight(t),0)/Math.sqrt(m.tags.length||1),who=m.authors.find(a=>authors.has(a.id)),pub=editora(m.raw)
+    const add=(kind,why)=>out[kind].push({id:m.id,title:m.title,title_en:m.title_en,title_ja:m.title_ja,created:m.created,score,why})
+    if(who)add('autor','De '+who.name)
+    else if(!m.langs.some(l=>langs.includes(l)))continue // sem idioma que você leia, só interessa se for do autor
+    else if(pubs.has(pub))add('editora',pub)
+    else{const both=m.tags.filter(t=>weight(t)>0).sort((a,b)=>weight(b)-weight(a));if(both.length>1)add('parecido',both.slice(0,3).join(' · '))}
+  }
+  for(const k in out)out[k]=out[k].sort((a,b)=>b.score-a.score).slice(0,12)
+  return out
+}
+const stored=(k,none)=>{try{return JSON.parse(localStorage.getItem(k))||none}catch{return none}}
+async function releases(force,signal){
+  const old=stored('leitor_lancamentos')
+  if(!force&&old&&Date.now()-old.at<6*3600e3)return old
+  const raw=await api('/api/releases',null,signal),v={at:Date.now(),empty:!raw.read.length,...recommend(raw,[prefs.lang,'pt-br','en'])}
+  if(!v.empty)localStorage.setItem('leitor_lancamentos',JSON.stringify(v));return v
+}
+const alertIds=(news,r)=>[...news.rows.map(n=>n.key+' '+n.chapter),...['autor','editora','parecido'].flatMap(k=>(r?.[k]||[]).map(m=>m.id))]
+function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n}
+async function badge(){
+  const news=await api('/api/news').catch(()=>({rows:[]}))
+  // durante a leitura não disputa a rede com as páginas
+  const r=$('reader').hidden?await releases().catch(()=>null):stored('leitor_lancamentos')
+  const seen=new Set(stored('leitor_avisos',[]));if(!location.hash.startsWith('#/avisos'))setBadge(alertIds(news,r).filter(i=>!seen.has(i)).length)
+}
+async function alertsPage(signal){
+  const news=await api('/api/news',null,signal),box=el('div',{},el('p',{role:'status',textContent:'Procurando lançamentos…'}))
+  const check=el('button',{textContent:news.running?'Verificando…':'Verificar agora',disabled:news.running,onclick:async()=>{try{localStorage.removeItem('leitor_lancamentos');await post('/api/news',{});route()}catch(e){flash(e.message)}}})
+  show(signal,el('h1',{textContent:'Notificações'}),el('div',{className:'row'},check,news.error&&el('p',{textContent:'Parte dos títulos falhou: '+news.error})),
+    ...(news.rows.length?newsBox(news.rows):[el('h2',{textContent:'Capítulos novos'}),el('p',{textContent:'Nenhum por enquanto. Os títulos em Lendo são verificados a cada 6 horas com o leitor aberto.'})]),box)
+  if(news.running)poll=setTimeout(route,4000)
+  let r
+  try{r=await releases(false,signal)}catch(e){if(!signal.aborted)box.replaceChildren(el('h2',{textContent:'Lançamentos'}),el('p',{textContent:e.message}));return}
+  if(signal.aborted)return
+  const part=(k,t)=>r[k].length?[el('h2',{textContent:t}),el('div',{className:'grid'},...r[k].map(m=>card(link('ext','mangadex',m.id),nameOf(m),`${m.why} · ${new Date(m.created).toLocaleDateString('pt-BR')}`,extCover('mangadex',m.id))))]:[]
+  const parts=[...part('autor','De autores que você leu'),...part('editora','De editoras que você leu'),...part('parecido','Parecidos com o que você lê')]
+  box.replaceChildren(...(parts.length?parts:[el('h2',{textContent:'Lançamentos'}),el('p',{textContent:r.empty?'Leia ou marque títulos na estante para receber recomendações.':'Nenhum lançamento combina com o que você leu.'})]))
+  localStorage.setItem('leitor_avisos',JSON.stringify(alertIds(news,r)));setBadge(0)
 }

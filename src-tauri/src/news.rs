@@ -25,14 +25,11 @@ fn compare(key: &str, source: &str, lang: &str, chapters: &[Row]) -> R<()> {
     Ok(tx.commit()?)
 }
 
-/// Idioma e capítulos legíveis atuais de um título da estante.
+/// Primeiro idioma com capítulos legíveis de um título da estante, e a lista atual.
 fn newest(id: i64, lang: &str) -> R<(String, Vec<Row>)> {
-    let ed = crate::http::editions(id)?;
-    let langs: Vec<&str> = ed["langs"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    let Some(lang) = [lang, "pt-br", "en"].into_iter().find(|l| langs.contains(l)).or(langs.first().copied()) else { return Ok((String::new(), vec![])) };
-    let mut list = dex::chapters(ed["ref"].as_str().unwrap_or(""), lang)?;
-    list.retain(|c| !c.contains_key("url"));
-    Ok((lang.into(), list))
+    let Some(r) = crate::http::editions_ref(id)? else { return Ok((String::new(), vec![])) };
+    let list = crate::http::first_readable(&r, lang)?;
+    Ok((list.first().map_or("", |c| str(c, "lang")).into(), list))
 }
 
 pub fn check() {
@@ -84,6 +81,31 @@ pub fn status() -> R<Value> {
 pub fn clear() -> R<()> {
     store::connect()?.execute("DELETE FROM news", [])?;
     Ok(())
+}
+
+/// Lançamentos do MangaDex e os títulos lidos, para as telas escolherem o que recomendar.
+pub fn releases() -> R<Value> {
+    let (shelf, past) = (store::library()?, store::history()?);
+    let known: Vec<i64> = shelf.iter().map(|r| num(r, "id")).chain(past.iter().filter_map(|r| mal(str(r, "key")))).collect();
+    let mut ids: Vec<i64> = past.iter().filter_map(|r| mal(str(r, "key"))).chain(shelf.iter().filter(|r| str(r, "list") != "quero").map(|r| num(r, "id"))).collect();
+    let dropped: BTreeSet<i64> = shelf.iter().filter(|r| str(r, "list") == "largado").map(|r| num(r, "id")).collect();
+    let mut seen = BTreeSet::new();
+    ids.retain(|i| !dropped.contains(i) && seen.insert(*i));
+    let mut refs: Vec<String> = past.iter().filter_map(|r| str(r, "key").strip_prefix("ext:mangadex:")).map(String::from).take(20).collect();
+    let mut error = None;
+    for id in ids.into_iter().take(40) {
+        // um título que falha não impede os outros
+        match crate::http::editions_ref(id) {
+            Ok(r) => refs.extend(r.filter(|r| !refs.contains(r))),
+            Err(e) => error = Some(e),
+        }
+    }
+    if let (true, Some(e)) = (refs.is_empty(), error) {
+        return Err(e);
+    }
+    let mut out = dex::releases(&refs)?;
+    out["known"] = json!(known);
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ const memory = new Map();
 function cached(key, seconds, load) {
   const hit = memory.get(key);
   if (hit && hit.until > Date.now()) return hit.value;
-  if (memory.size > 500) memory.delete(memory.keys().next().value);
+  if (memory.size > 1500) memory.delete(memory.keys().next().value);
   const value = load();
   memory.set(key, { until: Date.now() + seconds * 1000, value });
   Promise.resolve(value).catch(() => memory.delete(key));
@@ -120,6 +120,33 @@ async function best(id, want, fill) {
   return { langs, lang: '', chapters: [] };
 }
 
+// Só o que as telas usam de uma ficha, como card() em dex.rs.
+function card(m) {
+  const a = m.attributes, all = [a.title, ...(a.altTitles || [])], pick = l => all.find(t => t?.[l])?.[l] || '';
+  return {
+    id: m.id, title: Object.values(a.title || {})[0] || 'Sem título', title_en: pick('en'), title_ja: pick('ja'), mal: a.links?.mal || null, raw: a.links?.raw || null,
+    authors: m.relationships.filter(r => r.type === 'author').map(r => ({ id: r.id, name: r.attributes?.name })), tags: a.tags.map(t => t.attributes.name.en),
+    langs: a.availableTranslatedLanguages, created: a.createdAt, year: a.year, status: a.status,
+  };
+}
+async function cards(query) {
+  const { data } = await api('/manga', [['limit', '100'], ['includes[]', 'author'], ['includes[]', 'cover_art'], ...RATING, ...query]);
+  for (const m of data) cached('m:' + m.id, 21600, () => m); // a capa e a ficha não pedem de novo
+  return data.map(card);
+}
+
+// Os títulos lidos e o que chegou ao MangaDex há pouco; quem escolhe as sugestões são as telas.
+async function releases(refs) {
+  refs.forEach(uuid);
+  if (!refs.length) return { read: [], fresh: [] };
+  const read = await cards(refs.slice(0, 60).map(r => ['ids[]', r]));
+  const authors = [...new Set(read.flatMap(m => m.authors.map(a => a.id)))].slice(0, 60), since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10) + 'T00:00:00';
+  const lists = await Promise.all([
+    authors.length ? cards([['createdAtSince', since], ['order[createdAt]', 'desc'], ...authors.map(a => ['authors[]', a])]) : [],
+    ...[0, 100, 200].map(o => cached('novos:' + o, 21600, () => cards([['order[createdAt]', 'desc'], ['hasAvailableChapters', 'true'], ['offset', String(o)]])))]);
+  return { read, fresh: [...new Map(lists.flat().map(m => [m.id, m])).values()] };
+}
+
 const canon = c => (c.n ? 'n:' + (Number.isNaN(Number(c.n)) ? c.n.toLowerCase() : Number(c.n)) : c.title.trim() ? 't:' + c.title.trim().toLowerCase().slice(0, 80) : `id:mangadex:${c.id}`);
 
 // Capítulos de um título do catálogo, no formato de /api/chapters-all do app.
@@ -165,4 +192,4 @@ async function image(chapter, n) {
   return full.body.length > LIMIT ? get('data-saver', s.dataSaver[n - 1]) : full;
 }
 
-module.exports = { UA, search, detail, cover, chapters: async (id, lang) => (await best(id, lang, false)).chapters.filter(c => !c.url), forCatalog, pages, image, readable, merge };
+module.exports = { UA, find, releases, search, detail, cover, chapters: async (id, lang) => (await best(id, lang, false)).chapters.filter(c => !c.url), forCatalog, pages, image, readable, merge };

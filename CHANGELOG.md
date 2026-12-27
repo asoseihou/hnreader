@@ -2,6 +2,8 @@
 
 ## Não lançada
 
+- Aba Avisos, no app e no site: capítulos novos dos títulos em Lendo e lançamentos do MangaDex de autores e editoras que você já leu ou parecidos com a sua leitura.
+- Títulos do MangaDex fora do catálogo abrem e ficam no Histórico com o nome.
 - Site: nada abre sem a senha, que saiu do código.
 - Site: catálogo completo, filtros, Match, Wrapped, estante, meta e progresso como no app.
 - Site: capas e idiomas do MangaDex corrigidos; o capítulo reabre na página certa.

@@ -18,6 +18,7 @@ nav a[aria-current]{background:var(--ink);color:var(--bg)}
 h1{font-size:clamp(32px,4.4vw,56px);line-height:1.06;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance;overflow-wrap:anywhere}h2{font-size:24px;line-height:1.2;margin:34px 0 14px}
 main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--soft);background:var(--panel);padding:2px 6px;overflow-wrap:anywhere}
 .dim{color:var(--dim)}
+#badge{background:var(--red);color:#fff;font-size:12px;line-height:1;padding:3px 5px;margin-left:5px}
 
 /* capa da revista; medidas em % do quadro para manter os cortes em qualquer largura */
 .front{position:relative;aspect-ratio:1200/624;margin-bottom:14px;container-type:inline-size}
@@ -98,7 +99,7 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
   main{padding:16px}h1{font-size:34px}
   /* menu ao alcance do polegar */
   #nav{position:fixed;inset:auto 0 0;z-index:8;background:var(--bg);border-top:3px solid var(--ink);padding:0 0 env(safe-area-inset-bottom);gap:0;flex-wrap:nowrap}
-  #nav>a,#more{display:grid;place-items:center;flex:1;min-height:55px;padding:0;border:0;font-size:15px}
+  #nav>a,#more{display:grid;place-items:center;flex:1;min-height:55px;padding:0;border:0;font-size:13px;position:relative}#badge{position:absolute;top:4px;right:2px;margin:0}
   #extra{display:none;position:absolute;bottom:100%;left:0;right:0;background:var(--bg);border-top:3px solid var(--ink);padding:8px 16px}#nav.open #extra{display:block}#nav.open #more{background:var(--ink);color:var(--bg)}
   #extra a,#extra label{display:flex;min-height:48px;align-items:center;justify-content:space-between;padding:0 4px;border-bottom:1px solid var(--soft);font-size:17px;color:var(--ink);margin:0}#extra select{width:auto}#extra a[aria-current]{background:none;color:var(--redtext)}#extra label:last-child{border:0}
   input,select,button{font-size:16px}

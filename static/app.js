@@ -39,7 +39,7 @@ async function post(path,body,keepalive=false){
 // Cada navegação cancela os pedidos da anterior: resposta atrasada nunca pinta a tela nova.
 let nav=new AbortController(),poll
 const link=(...p)=>'#/'+p.map(encodeURIComponent).join('/')
-const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,ext:extDetail,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,'ler-ext':readExt,local:readLocal}
+const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,ext:extDetail,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,avisos:alertsPage,wrapped:wrappedPage,ler:readOnline,'ler-ext':readExt,local:readLocal}
 async function route(){
   leave();nav.abort();nav=new AbortController();clearTimeout(poll)
   const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
@@ -298,7 +298,9 @@ function whereBox(p,list,resume,read,done){
 }
 
 // Ficha de um título que existe só em uma fonte externa (busca externa).
+const extLang=source=>source==='mangadex'&&prefs.lang||'en'
 async function extDetail(signal,[source,id]){
+  sources??=await api('/api/sources',null,signal)
   let m,p
   try{[m,p]=await Promise.all([api('/api/ext',{source,id},signal),api('/api/progress',{key:'ext:'+source+':'+id},signal)])}
   catch(e){
@@ -308,7 +310,7 @@ async function extDetail(signal,[source,id]){
     return
   }
   let list=[],err=null
-  try{list=await api('/api/chapters',{source,ref:id,lang:'en'},signal)}catch(e){if(signal.aborted)return;err=e}
+  try{list=await api('/api/chapters',{source,ref:id,lang:extLang(source)},signal)}catch(e){if(signal.aborted)return;err=e}
   if(signal.aborted)return
   const resume=p&&list.find(c=>c.id===p.chapter),readUrl=c=>link('ler-ext',source,id,c.id)
   const goHref=resume?readUrl(resume):list[0]&&readUrl(list[0])
@@ -401,9 +403,10 @@ async function readOnline(signal,[source,id,lang,chapter]){
     scroll:['Manhwa','Manhua'].includes(m.type)},p)
 }
 async function readExt(signal,[source,id,chapter]){
+  sources??=await api('/api/sources',null,signal)
   start({title:'Carregando…',back:link('ext',source,id)})
   const key='ext:'+source+':'+id
-  const [m,list,info,p]=await Promise.all([api('/api/ext',{source,id},signal),api('/api/chapters',{source,ref:id,lang:'en'},signal),
+  const [m,list,info,p]=await Promise.all([api('/api/ext',{source,id},signal),api('/api/chapters',{source,ref:id,lang:extLang(source)},signal),
     api('/api/pages',{source,chapter},signal),api('/api/progress',{key},signal)])
   if(signal.aborted)return
   const i=list.findIndex(c=>c.id===chapter),c=list[i]
@@ -624,3 +627,4 @@ $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
 addEventListener('hashchange',route)
 route()
+setTimeout(badge,2500)

@@ -42,8 +42,10 @@ pub fn init() -> R<()> {
             con.execute(&format!("ALTER TABLE progress ADD COLUMN {col} INTEGER"), [])?;
         }
     }
-    if !have.iter().any(|h| h == "canon") {
-        con.execute("ALTER TABLE progress ADD COLUMN canon TEXT", [])?;
+    for col in ["canon", "title"] {
+        if !have.iter().any(|h| h == col) {
+            con.execute(&format!("ALTER TABLE progress ADD COLUMN {col} TEXT"), [])?;
+        }
     }
     Ok(())
 }
@@ -108,8 +110,10 @@ pub fn save_progress(d: &Value) -> R<()> {
             tx.execute(&format!("DELETE FROM {t} WHERE key=? AND chapter=?"), params![key, chapter])?;
         }
     }
-    tx.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total,canon) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        params![key, chapter, text(d, "label", 200)?, text(d, "lang", 10)?, text(d, "source", 30)?, page, pages, now(), n, total, canon])?;
+    // fora do catálogo só a tela sabe o nome; ela manda "Nome (grupo, fonte)"
+    let title = d["title"].as_str().filter(|_| key.starts_with("ext:")).map(|t| cut(t.strip_suffix(')').and_then(|s| s.rsplit_once(" (")).map_or(t, |s| s.0), 300));
+    tx.execute("INSERT OR REPLACE INTO progress(key,chapter,label,lang,source,page,pages,updated,n,total,canon,title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        params![key, chapter, text(d, "label", 200)?, text(d, "lang", 10)?, text(d, "source", 30)?, page, pages, now(), n, total, canon, title])?;
     for p in first..=page {
         tx.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,date('now','localtime'))", params![key, mark, p])?;
     }
@@ -263,6 +267,10 @@ mod tests {
         set_list(2, "lendo").unwrap();
         assert_eq!(library().unwrap()[0]["label"], "Cap. 1");
         assert!(set_list(2, "outra").is_err());
+        let mut d = at(0);
+        (d["key"], d["title"]) = (json!("ext:mangadex:x"), json!("Nome (2) (Grupo, MangaDex)"));
+        save_progress(&d).unwrap();
+        assert_eq!(progress("ext:mangadex:x").unwrap().unwrap()["title"], "Nome (2)");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // O login grava o cookie leitor_web; no app do PC ele não existe e este arquivo não faz nada.
 if(/(?:^|; )leitor_web=1/.test(document.cookie)){
   const KEY='leitor_dados',day=(d=new Date())=>d.toLocaleDateString('en-CA'),now=()=>Date.now()/1000
-  const read=()=>({list:{},prog:{},seen:{},done:{},goal:0,...JSON.parse(localStorage.getItem(KEY)||'{}')})
+  const read=()=>({list:{},prog:{},seen:{},done:{},news:{},known:{},refs:{},checked:0,goal:0,...JSON.parse(localStorage.getItem(KEY)||'{}')})
   const save=d=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch{throw Error('O navegador está sem espaço para guardar seu progresso.')}}
   if(!localStorage.getItem(KEY)){
     // leituras da primeira versão do site
@@ -23,6 +23,21 @@ if(/(?:^|; )leitor_web=1/.test(document.cookie)){
     if(d.goal)for(let x=n[t]>=d.goal?t:before(t);n[x]>=d.goal;x=before(x))streak++
     return {goal:d.goal,pages:n[t]||0,streak}
   }
+  // Como news.rs: a primeira verificação só memoriza; depois, capítulo fora da lista é novidade.
+  let checking,checkError=null
+  function checkNews(){return checking??=(async()=>{
+    checkError=null
+    for(const [id,l] of Object.entries(read().list))if(l.list==='lendo')try{
+      const key='mal:'+id,r=await call('/api/chapters-all?'+new URLSearchParams({id,lang:read().prog[key]?.lang||'',fill:0})),list=r.chapters.filter(c=>!c.url),d=read()
+      if(!list.length||!d.list[id])continue
+      const old=d.known[key]?.[r.lang],have=new Set(old)
+      if(old)for(const c of list)if(!have.has(c.canon))(d.news[key]??=[]).push({chapter:c.id,canon:c.canon,label:c.n?'Cap. '+c.n:'Único',lang:c.lang,source:c.source,found:now()})
+      ;(d.known[key]??={})[r.lang]=[...new Set([...have,...list.map(c=>c.canon)])];d.refs[id]=[r.sources[0].ref,now()];save(d)
+    }catch(e){checkError=e.message}
+    const d=read();d.checked=now();save(d)
+  })().finally(()=>checking=null)}
+  // espera a tela abrir antes de usar a rede
+  setTimeout(function again(){if(now()-read().checked>6*3600)checkNews();setTimeout(again,1800e3)},4000)
   window.WEB={
     'GET /api/manga':async({id},signal)=>{
       const m=await call('/api/manga?id='+encodeURIComponent(id),{signal}),d=read(),k='mal:'+m.id
@@ -35,7 +50,23 @@ if(/(?:^|; )leitor_web=1/.test(document.cookie)){
       return titles(Object.entries(d.list).sort((a,b)=>b[1].added-a[1].added).map(([id,l])=>{const p=d.prog['mal:'+id]||{};return {id:+id,list:l.list,label:p.label,page:p.page,pages:p.pages,n:p.n,total:p.total}}),r=>r.id,signal)
     },
     'GET /api/today':async()=>today(),
-    'GET /api/news':async()=>({rows:[]}), // shortcut: sem avisos no site, precisaria de um servidor verificando sozinho
+    'GET /api/news':async(_,signal)=>{
+      const d=read(),rows=Object.entries(d.news).flatMap(([key,l])=>l.filter(n=>!d.seen[key]?.[n.canon]&&!(n.canon in (d.done[key]||{}))).map(n=>({key,...n}))).sort((a,b)=>b.found-a.found).slice(0,60)
+      return {running:!!checking,error:checkError,rows:await titles(rows,r=>malId(r.key),signal)}
+    },
+    'POST /api/news':async({clear})=>{if(clear){const d=read();d.news={};save(d)}else checkNews()},
+    'GET /api/releases':async(_,signal)=>{
+      const d=read(),past=history(d),known=[...Object.keys(d.list),...past.map(p=>malId(p.key)).filter(Boolean)]
+      const ids=[...new Set([...past.map(p=>malId(p.key)).filter(Boolean).map(String),...Object.keys(d.list).filter(i=>d.list[i].list!=='quero')])].filter(i=>d.list[i]?.list!=='largado').slice(0,40)
+      const refs=new Set(past.filter(p=>p.key.startsWith('ext:mangadex:')).map(p=>p.key.slice(13)).slice(0,20));let error
+      for(const id of ids){
+        const hit=read().refs[id];let ref=hit?.[0]
+        if(!hit||!ref&&now()-hit[1]>7*86400)try{ref=(await call('/api/ref?id='+id,{signal})).ref;const n=read();n.refs[id]=[ref,now()];save(n)}catch(e){if(signal?.aborted)throw e;error=e}
+        if(ref)refs.add(ref)
+      }
+      if(!refs.size&&error)throw error
+      return {...await call('/api/releases?refs='+[...refs],{signal}),known}
+    },
     'GET /api/wrapped':async({period},signal)=>{
       const d=read(),t=day(),since={mes:t.slice(0,8)+'01',ano:t.slice(0,4)+'-01-01',tudo:'0'}[period],days=perDay(d,since),names=Object.keys(days).sort()
       let opened=0,finished=0,run=0,streak=0,last='';const keys=[],bars={},genres={}

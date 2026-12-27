@@ -160,6 +160,70 @@ fn sheet(id: &str) -> R<Value> {
     MANGAS.get(id.into(), || Ok(api(&format!("/manga/{id}"), &[])?["data"]["attributes"].take()))
 }
 
+/// Só o que as telas usam de uma ficha: autores, etiquetas, site da edição original e capa.
+fn card(m: &Value) -> Value {
+    let a = &m["attributes"];
+    let pick = |lang: &str| std::iter::once(&a["title"]).chain(list(&a["altTitles"])).find_map(|t| t[lang].as_str()).unwrap_or("").to_string();
+    let (en, first) = (pick("en"), a["title"].as_object().and_then(|t| t.values().next()?.as_str()).unwrap_or("Sem título"));
+    let rel = |kind: &'static str| list(&m["relationships"]).iter().filter(move |r| r["type"] == kind);
+    let about = &a["description"];
+    json!({"id": m["id"], "title": first, "title_en": en, "title_ja": pick("ja"), "mal": a["links"]["mal"], "raw": a["links"]["raw"],
+        "authors": rel("author").map(|r| json!({"id": r["id"], "name": r["attributes"]["name"]})).collect::<Vec<_>>(),
+        "tags": list(&a["tags"]).iter().map(|t| &t["attributes"]["name"]["en"]).collect::<Vec<_>>(),
+        "langs": a["availableTranslatedLanguages"], "created": a["createdAt"], "year": a["year"], "status": a["status"],
+        "cover": rel("cover_art").find_map(|r| r["attributes"]["fileName"].as_str()),
+        "description": about["pt-br"].as_str().or(about["en"].as_str())})
+}
+
+static CARDS: Cache<String, Value> = Cache::new(6 * 3600, 600);
+static FRESH: Cache<usize, Vec<Value>> = Cache::new(6 * 3600, 3);
+
+/// Fichas de uma busca; ficam guardadas para a ficha e a capa não pedirem de novo.
+fn cards(query: &[(&str, &str)]) -> R<Vec<Value>> {
+    let all = [&[("limit", "100"), ("includes[]", "author"), ("includes[]", "cover_art"), ("contentRating[]", "safe"), ("contentRating[]", "suggestive")], query].concat();
+    let out: Vec<Value> = list(&api("/manga", &all)?["data"]).iter().map(card).collect();
+    for m in &out {
+        CARDS.get(m["id"].as_str().unwrap_or("").into(), || Ok(m.clone()))?;
+    }
+    Ok(out)
+}
+
+pub fn detail(id: &str) -> R<Value> {
+    uuid(id)?;
+    CARDS.get(id.into(), || Ok(card(&api(&format!("/manga/{id}"), &[("includes[]", "author"), ("includes[]", "cover_art")])?["data"])))
+}
+
+pub fn cover(id: &str) -> R<Vec<u8>> {
+    let m = detail(id)?;
+    let file = m["cover"].as_str().filter(|f| f.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))).ok_or(E::NotFound)?;
+    let mut r = HTTP.get(format!("https://uploads.mangadex.org/covers/{id}/{file}.256.jpg")).call().map_err(|_| E::Source("Sem resposta do MangaDex.".into()))?;
+    let data = r.body_mut().with_config().limit(5_000_000).read_to_vec().unwrap_or_default();
+    if r.status() == 200 && image_type(&data).is_some() { Ok(data) } else { source("Capa indisponível.") }
+}
+
+/// Os títulos lidos e o que chegou ao MangaDex há pouco; quem escolhe as sugestões são as telas.
+pub fn releases(refs: &[String]) -> R<Value> {
+    refs.iter().try_for_each(|r| uuid(r))?;
+    if refs.is_empty() {
+        return Ok(json!({"read": [], "fresh": []}));
+    }
+    let read = cards(&refs.iter().take(60).map(|r| ("ids[]", r.as_str())).collect::<Vec<_>>())?;
+    let mut fresh = vec![];
+    let authors: HashSet<&str> = read.iter().flat_map(|m| list(&m["authors"])).filter_map(|a| a["id"].as_str()).collect();
+    if !authors.is_empty() {
+        let since = (chrono::Utc::now() - chrono::Duration::days(90)).format("%Y-%m-%dT00:00:00").to_string();
+        let mut q = vec![("createdAtSince", since.as_str()), ("order[createdAt]", "desc")];
+        q.extend(authors.iter().take(60).map(|a| ("authors[]", *a)));
+        fresh = cards(&q)?;
+    }
+    for page in 0..3 {
+        fresh.extend(FRESH.get(page, || cards(&[("order[createdAt]", "desc"), ("hasAvailableChapters", "true"), ("offset", &(page * 100).to_string())]))?);
+    }
+    let mut seen = HashSet::new();
+    fresh.retain(|m| seen.insert(m["id"].to_string()));
+    Ok(json!({"read": read, "fresh": fresh}))
+}
+
 pub fn languages(id: &str) -> R<Vec<String>> {
     let mut out: Vec<String> = list(&sheet(id)?["availableTranslatedLanguages"]).iter().filter_map(|v| Some(v.as_str()?.to_string())).collect();
     out.sort();
@@ -331,6 +395,14 @@ mod tests {
             ch("d", json!("1"), 0, json!("https://www.viz.com/x")), ch("e", json!("3"), 0, json!("javascript:x")), ch("f", json!(null), 4, json!(null)), ch("g", json!("4"), 0, json!(null))]);
         assert_eq!(r[0]["by"], "viz.com");
         assert_eq!(ids(r), "d a f");
+    }
+
+    #[test]
+    fn ficha_resumida() {
+        let m = card(&json!({"id": "x", "attributes": {"title": {"ja-ro": "Sora"}, "altTitles": [{"ja": "空"}, {"en": "Sky"}], "links": {"mal": "7"}, "tags": [{"attributes": {"name": {"en": "Drama"}}}]},
+            "relationships": [{"type": "author", "id": "a", "attributes": {"name": "Fulano"}}, {"type": "cover_art", "attributes": {"fileName": "c.jpg"}}]}));
+        assert_eq!((&m["title"], &m["title_en"], &m["title_ja"], &m["mal"], &m["cover"]), (&json!("Sora"), &json!("Sky"), &json!("空"), &json!("7"), &json!("c.jpg")));
+        assert_eq!((&m["authors"], &m["tags"]), (&json!([{"id": "a", "name": "Fulano"}]), &json!(["Drama"])));
     }
 
     #[test]

@@ -148,10 +148,14 @@ fn known(source: &str) -> R<Source> {
     Source::parse(source)
 }
 
-pub fn editions(id: i64) -> R<Value> {
+/// Identificador no MangaDex de um título do catálogo.
+pub fn editions_ref(id: i64) -> R<Option<String>> {
     let m = catalog::one(id)?;
     let names = ["title", "title_en", "title_ja"].map(|k| str(&m, k).to_string()).into();
-    let Some(r) = store::matched(dex::ID, id, || dex::find(id, names))? else { return Ok(json!({"ref": null, "langs": [], "official": []})) };
+    store::matched(dex::ID, id, || dex::find(id, names))
+}
+pub fn editions(id: i64) -> R<Value> {
+    let Some(r) = editions_ref(id)? else { return Ok(json!({"ref": null, "langs": [], "official": []})) };
     Ok(json!({"ref": r, "langs": dex::languages(&r)?, "official": dex::official(&r)?}))
 }
 
@@ -167,6 +171,24 @@ fn chapter_list(id: &str, lang: &str, fill: bool) -> R<Vec<Row>> {
         return Ok(dex::merge(out, load("en")?));
     }
     Ok(out)
+}
+
+/// Lista de um título aberto direto pelo MangaDex: o primeiro idioma com capítulos legíveis.
+pub fn first_readable(id: &str, lang: &str) -> R<Vec<Row>> {
+    let langs = dex::languages(id)?;
+    let mut tried = vec![];
+    for l in [lang, "pt-br", "en"].into_iter().chain(langs.iter().map(String::as_str)) {
+        if tried.contains(&l) || !langs.iter().any(|x| x == l) {
+            continue;
+        }
+        tried.push(l);
+        let mut v = chapter_list(id, l, false)?;
+        v.retain(|c| !c.contains_key("url"));
+        if !v.is_empty() {
+            return Ok(v);
+        }
+    }
+    Ok(vec![])
 }
 
 fn details(id: i64) -> R<Value> {
@@ -207,7 +229,7 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
             } else {
                 let s = known(q.or("source"))?;
                 if s == Source::MangaDex {
-                    catalog::cover(q.int("id")?, q.or("g") == "1")?
+                    dex::cover(q.need("id")?)?
                 } else {
                     sources::cover(s, q.need("id")?)?
                 }
@@ -252,6 +274,7 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         "/api/match" => json!(taste::pairs()?),
         "/api/wrapped" => taste::wrapped(q.need("period")?)?,
         "/api/news" => news::status()?,
+        "/api/releases" => news::releases()?,
         "/api/today" => store::today(None)?,
         "/api/words" => json!(store::words()?),
         "/api/backup" => {
@@ -268,7 +291,7 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         "/api/ext" => {
             let s = known(q.need("source")?)?;
             let id = q.need("id")?;
-            let mut v = sources::detail(s, id)?;
+            let mut v = if s == Source::MangaDex { dex::detail(id)? } else { sources::detail(s, id)? };
             let key = format!("ext:{}:{}", s.id(), id);
             if let Some(o) = v.as_object_mut() {
                 o.insert("progress".into(), json!(store::progress(&key)?));
@@ -283,7 +306,7 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         "/api/chapters" => {
             let s = known(q.need("source")?)?;
             if s == Source::MangaDex {
-                json!(chapter_list(q.need("ref")?, q.need("lang")?, q.or("fill") == "1")?)
+                json!(first_readable(q.need("ref")?, q.need("lang")?)?)
             } else {
                 sources::proxy_request(s, "chapters", &[("ref", q.need("ref")?), ("lang", q.or("lang"))])?
             }
