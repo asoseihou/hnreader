@@ -172,6 +172,23 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await pg.exec('truncate usuarios, leituras, uso restart identity cascade'); await restore(copy);
   assert.deepEqual(await dump(), copy); assert.equal((await me(ana)).nome, 'Ana'); assert.equal((await create('Nova')).status, 303);
 
+  // abuso: ninguém enche o banco dos outros, e erro interno não vaza detalhes
+  const mau = jar(await create('Mau')), mauId = +/leitor_web=(\d+)/.exec(mau)[1];
+  const push = rows => send('/api/sync', mau, { since: 0, rows }).then(async r => [r.status, await r.json()]);
+  await pg.query("insert into leituras select $1, 'mal:' || n, '{}', null, 1 from generate_series(1, 5000) n", [mauId]);
+  assert.deepEqual((await push([['mal:900001', 1, { a: 1 }]]))[1].ok, [], 'título novo acima do limite, com versão inventada');
+  assert.deepEqual((await push([['mal:5', 1, { a: 1 }]]))[1].ok, ['mal:5'], 'o que já existe continua gravando');
+  await pg.query("delete from leituras where usuario = $1", [mauId]);
+  await pg.query("insert into leituras select $1, 'mal:' || n, jsonb_build_object('a', (select string_agg(md5(random()::text || n || k), '') from generate_series(1, 4000) k)), null, 1 from generate_series(1, 160) n", [mauId]);
+  assert.deepEqual((await push([['mal:900001', 0, { a: 1 }]]))[1].ok, [], 'espaço por conta');
+  assert.deepEqual((await push([]))[0], 200);
+  for (const r of [await send('/api/geral', mau, { texto: 'a\u0000b' }), await send('/api/sync', mau, { since: 0, rows: [null] }), await send('/api/sync', mau, { since: 0, rows: [], uso: [null, 3] })])
+    assert.ok(!/invalid|unicode|iterable|undefined|null|syntax/i.test(await r.text()), 'erro interno vazou');
+  await pg.query('delete from leituras where usuario = $1', [mauId]);
+  await push([['ext:fonte:t', 0, { p: { updated: 9, title: 'x'.repeat(5000) } }]]);
+  assert.ok((await (await get('/api/perfil?u=' + mauId, ana)).json()).lidos[0].title.length <= 200); assert.ok((await (await get('/api/social', ana)).json()).find(u => u.id === mauId).title.length <= 200);
+  await pg.query('delete from usuarios where id = $1', [mauId]);
+
   // administrar: só quem está em admins; remover leva tudo junto e corta o acesso
   const adm = async (c, b) => b ? send('/api/admin', c, b) : get('/api/admin', c), leo = jar(await create('Leo')), leoId = +/leitor_web=(\d+)/.exec(leo)[1];
   await send('/api/geral', leo, { texto: 'vou sair' }); await send('/api/chat', leo, { para: +id, texto: 'tchau' }); await send('/api/sync', leo, { since: 0, rows: [['mal:2', 0, { p: { updated: 5 } }]] });

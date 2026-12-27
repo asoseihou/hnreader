@@ -4,7 +4,7 @@ const catalog = require('./_catalog');
 const { limit } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
-const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000;
+const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o banco grátis tem 1 GB para todos
 const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
 const FRESH = `m.quando > now() - interval '6 hours'`; // mensagem mais velha que isso não aparece e é apagada
 // Não lidas do chat geral, contadas até 10: a tela mostra "9+". Conta nova não recebe o passado como novidade.
@@ -26,7 +26,8 @@ async function sync(me, body) {
   const rows = body?.rows, since = body?.since;
   if (!Array.isArray(rows) || rows.length > ROWS || !int(since)) throw db.fail('Pedido inválido.', 400);
   const seen = new Set();
-  const clean = rows.map(([key, base, doc]) => {
+  const clean = rows.map(row => {
+    const [key, base, doc] = Array.isArray(row) ? row : [];
     if (typeof key !== 'string' || !KEY.test(key) || seen.has(key) || !int(base) || !doc || typeof doc !== 'object' || Array.isArray(doc) || JSON.stringify(doc).length > DOC) throw db.fail('Leitura inválida.', 400);
     seen.add(key);
     const at = Number(doc.p?.updated);
@@ -38,7 +39,8 @@ async function sync(me, body) {
       update usuarios set visto = now(), rev = rev + (jsonb_array_length($2::jsonb) > 0)::int where id = $1::int returning rev),
     g as (insert into leituras(usuario, chave, doc, lido, rev)
       select $1::int, i.key, i.doc, i.lido, c.rev from c, jsonb_to_recordset($2::jsonb) as i(key text, base int, doc jsonb, lido float8)
-      where i.base > 0 or (select count(*) from leituras where usuario = $1::int) < ${TITLES}
+      where (select coalesce(sum(pg_column_size(doc)), 0) from leituras where usuario = $1::int) < ${SPACE}
+        and (exists(select 1 from leituras l where l.usuario = $1::int and l.chave = i.key) or (select count(*) from leituras where usuario = $1::int) < ${TITLES})
       on conflict(usuario, chave) do update set doc = excluded.doc, lido = excluded.lido, rev = excluded.rev
       where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
       returning chave)
@@ -54,7 +56,7 @@ async function sync(me, body) {
 // O navegador mede o que baixou de cada fonte e manda junto; serve só para acompanhar o consumo.
 async function usage(list) {
   if (!Array.isArray(list)) return;
-  for (const [source, via, bytes, count] of list.slice(0, 12)) {
+  for (const [source, via, bytes, count] of list.slice(0, 12).filter(Array.isArray)) {
     if (!/^[a-z]{1,20}$/.test(source) || !['vercel', 'cloudflare'].includes(via) || !int(bytes) || !int(count)) continue;
     await db.query(`insert into uso values(to_char(now(), 'YYYY-MM'), $1, $2, $3, $4) on conflict(mes, fonte, via) do update set bytes = uso.bytes + excluded.bytes, paginas = uso.paginas + excluded.paginas`, [source, via, bytes, count]);
   }
@@ -161,14 +163,14 @@ const routes = {
   'POST /api/geral': (me, q, body) => sayAll(me, body),
   'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title, coalesce(r.n, 0) as novas from usuarios u
     left join (select m.de, count(*) filter (where not m.lida)::int as n from mensagens m where m.para = $1 and ${FRESH} group by m.de) r on r.de = u.id
-    left join lateral (select chave, doc->'p'->>'title' as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
+    left join lateral (select chave, left(doc->'p'->>'title', 200) as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
     where u.aparece or r.de is not null order by u.mostra_online desc, u.visto desc limit 50`, [me])).map(u => ({ ...u, eu: u.id === me }))),
   'GET /api/perfil': async (me, q) => {
     const id = /^\d{1,9}$/.test(q.u || '') ? +q.u : 0;
     const [u] = await db.query(`select ${PUBLIC} from usuarios u where u.id = $1 and (u.aparece or u.id = $2)`, [id, me]);
     if (!u) throw db.fail('Perfil não encontrado.', 404);
     // só o mangá: capítulo e página ficam com quem leu
-    const rows = await db.query(`select chave as key, doc->'p'->>'title' as title from leituras where usuario = $1 and lido is not null order by lido desc limit 200`, [id]);
+    const rows = await db.query(`select chave as key, left(doc->'p'->>'title', 200) as title from leituras where usuario = $1 and lido is not null order by lido desc limit 200`, [id]);
     return { ...u, lidos: named(rows) };
   },
   'GET /api/admin': async me => {
@@ -180,8 +182,15 @@ const routes = {
   'GET /api/uso': () => db.query('select mes, fonte, via, bytes::float8 as bytes, paginas, round(bytes / 1024.0 / greatest(paginas, 1))::int as kb_por_pagina from uso order by mes desc, bytes desc limit 200'),
 };
 
+// Erro sem status é do banco ou do código: vai para o registro da Vercel, não para a tela.
+const handle = (...args) => serve(...args).catch(e => {
+  if (e.status) throw e;
+  console.error(e);
+  throw db.fail('Não deu para concluir agora. Tente de novo.', 502);
+});
+
 // Devolve false quando a rota não é daqui.
-async function handle(req, res, path, me) {
+async function serve(req, res, path, me) {
   if (path === '/api/foto' && req.method === 'GET') {
     const id = /^\d{1,9}$/.test(req.query.u || '') ? +req.query.u : 0;
     const [r] = await db.query(`select encode(foto, 'base64') as foto from usuarios where id = $1 and foto is not null and (aparece or id = $2)`, [id, me]);
