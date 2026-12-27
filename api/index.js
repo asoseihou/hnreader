@@ -6,14 +6,21 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 const POPULAR_MANGA = [
   { id: '5035', sourceId: '5035', title: 'Sousou no Frieren', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/5035.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=5035' },
-  { id: '2', sourceId: '2', title: 'One Piece', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/2.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=2' },
-  { id: '5817', sourceId: '5817', title: 'Dandadan', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/5817.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=5817' },
-  { id: '45', sourceId: '45', title: 'Berserk', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/45.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=45' },
-  { id: '2023', sourceId: '2023', title: 'Jujutsu Kaisen', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/2023.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=2023' },
-  { id: '254', sourceId: '254', title: 'Chainsaw Man', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/254.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=254' },
-  { id: '3448', sourceId: '3448', title: 'Spy x Family', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/3448.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=3448' },
-  { id: '1880', sourceId: '1880', title: 'Solo Leveling', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/1880.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=1880' }
+  { id: '2', sourceId: '2', title: 'One Piece', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/2.webp?h=01971742-5d7f-7f32-8d2b-d038279f8a73', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=2' },
+  { id: '5460', sourceId: '5460', title: 'Dandadan', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/5460.webp?h=019e459b-680d-7b2d-8ece-c7f8cd752f55', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=5460' },
+  { id: '1', sourceId: '1', title: 'Berserk', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/1.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=1' },
+  { id: '2085', sourceId: '2085', title: 'Jujutsu Kaisen', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/2085.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=2085' },
+  { id: '723', sourceId: '723', title: 'Chainsaw Man', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/723.jpeg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=723' },
+  { id: '3069', sourceId: '3069', title: 'Naruto', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/3069.jpg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=3069' },
+  { id: '552', sourceId: '552', title: 'Bleach', cover: 'https://cdn.readdetectiveconan.com/file/mangapill/i/552.jpg', source: 'mangapill', sourceName: 'MangaPill', coverProxy: '/capa?source=mangapill&id=552' },
+  { id: '01J76XYCPSY3C4BNPBRY8JMCBE', sourceId: '01J76XYCPSY3C4BNPBRY8JMCBE', title: 'Solo Leveling', cover: 'https://temp.compsci88.com/cover/fallback/01J76XYCPSY3C4BNPBRY8JMCBE.jpg', source: 'weebcentral', sourceName: 'WeebCentral', coverProxy: '/capa?source=weebcentral&id=01J76XYCPSY3C4BNPBRY8JMCBE' },
+  { id: 'sousou-no-frieren.24578', sourceId: 'sousou-no-frieren.24578', title: 'Frieren (Katana)', cover: 'https://mangakatana.com/imgs/cover/09c/17/b20ab.webp', source: 'mangakatana', sourceName: 'MangaKatana', coverProxy: '/capa?source=mangakatana&id=sousou-no-frieren.24578' }
 ];
+
+const memoryCoverCache = new Map();
+for (const p of POPULAR_MANGA) {
+  memoryCoverCache.set(`${p.source}:${p.id}`, p.cover);
+}
 
 module.exports = async function handler(req, res) {
   const parsed = url.parse(req.url, true);
@@ -56,9 +63,15 @@ module.exports = async function handler(req, res) {
         }
         if (source === 'externas' || !source) {
           const data = await sources.aggregateSearch(queryText);
+          for (const r of data.rows || []) {
+            if (r.cover) memoryCoverCache.set(`${r.source}:${r.id}`, r.cover);
+          }
           return res.status(200).json(data);
         }
         const rows = await sources.search(source, queryText);
+        for (const r of rows || []) {
+          if (r.cover) memoryCoverCache.set(`${r.source}:${r.id}`, r.cover);
+        }
         return res.status(200).json(rows);
       }
 
@@ -105,12 +118,14 @@ module.exports = async function handler(req, res) {
         const source = String(q.source || '').trim().toLowerCase();
         const id = String(q.id || '').trim();
         if (!source || !id) return res.status(400).send('Falta source e id');
-        let coverUrl = '';
-        if (source === 'mangadex') {
-          coverUrl = await sources.coverDex(id);
-        } else {
-          const d = await sources.detail(source, id);
-          coverUrl = d.cover;
+        let coverUrl = memoryCoverCache.get(`${source}:${id}`) || '';
+        if (!coverUrl) {
+          if (source === 'mangadex') {
+            coverUrl = await sources.coverDex(id);
+          } else {
+            const d = await sources.detail(source, id);
+            coverUrl = d.cover;
+          }
         }
         if (!coverUrl || !coverUrl.startsWith('http')) return res.status(404).send('Capa não encontrada');
         const referer = sources.REFERERS[source];
