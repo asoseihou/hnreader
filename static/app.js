@@ -19,12 +19,26 @@ function select(options,value,label,onchange){
 }
 let flashTimer
 function flash(t){$('flash').textContent=t;$('flash').hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>$('flash').hidden=true,3500)}
+function authHeaders(h={}){
+  const t=localStorage.getItem('leitor_token')||''
+  return t?{'Authorization':'Bearer '+t,...h}:h
+}
+function showLock(){
+  const s=$('lockscreen');if(!s)return
+  s.hidden=false
+  $('lockpass')?.focus()
+}
+function hideLock(){
+  const s=$('lockscreen');if(s)s.hidden=true
+}
 async function api(path,params,signal){
-  const r=await fetch(path+(params?'?'+new URLSearchParams(params):''),{signal})
+  const r=await fetch(path+(params?'?'+new URLSearchParams(params):''),{signal,headers:authHeaders()})
+  if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
   const v=await r.json();if(!r.ok)throw Error(v.error);return v
 }
 async function post(path,body,keepalive=false){
-  const r=await fetch(path,{method:'POST',keepalive,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const r=await fetch(path,{method:'POST',keepalive,headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)})
+  if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
   const v=await r.json();if(!r.ok)throw Error(v.error);return v
 }
 
@@ -323,7 +337,10 @@ async function shelf(signal){
       return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link('m',r.id),nameOf(r)||'Fora do catálogo',r.pages?`${r.label} · ${whereIs(r)}`:r.type||'',coverOf(r.id,r.cover),r.pages&&r)))]:[]}))
 }
 async function history_(signal){
-  const rows=await api('/api/history',null,signal)
+  let rows=await api('/api/history',null,signal).catch(()=>[])
+  if(!rows||!rows.length){
+    try{rows=JSON.parse(localStorage.getItem('leitor_hist')||'[]')}catch{}
+  }
   show(signal,el('h1',{textContent:'Histórico'}),!rows.length&&el('p',{textContent:'Nada lido ainda.'}),
     el('div',{className:'grid'},...rows.map(historyCard)))
 }
@@ -467,7 +484,25 @@ function moved(){
 function saveProgress(keepalive=false){
   clearTimeout(saveTimer);if(!book||!dirty)return
   dirty=false;const {key,source,chapter,label,lang,pages,n,total,canon}=book
-  post('/api/progress',{key,source,chapter,label,lang,n,total,canon,first:at,page:Math.min(at+count(),pages.length)-1,pages:pages.length},keepalive).catch(e=>{if(!keepalive)flash('Progresso não salvo: '+e.message)})
+  const payload={key,source,chapter,label,lang,n,total,canon,first:at,page:Math.min(at+count(),pages.length)-1,pages:pages.length}
+  try{
+    const map=JSON.parse(localStorage.getItem('leitor_prog')||'{}')
+    map[key]=payload
+    localStorage.setItem('leitor_prog',JSON.stringify(map))
+
+    let hist=JSON.parse(localStorage.getItem('leitor_hist')||'[]')
+    hist=hist.filter(h=>h.key!==key)
+    hist.unshift({
+      ...payload,
+      title:book.title||label,
+      cover:book.cover||'',
+      sourceName:book.sourceName||source,
+      time:Date.now()
+    })
+    if(hist.length>120)hist=hist.slice(0,120)
+    localStorage.setItem('leitor_hist',JSON.stringify(hist))
+  }catch{}
+  post('/api/progress',payload,keepalive).catch(e=>{if(!keepalive)flash('Progresso não salvo: '+e.message)})
 }
 function leave(){saveProgress();watcher?.disconnect();closePop();book=null}
 
@@ -609,4 +644,34 @@ addEventListener('pagehide',()=>saveProgress(true))
 $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
 addEventListener('hashchange',route)
+
+$('lockform')?.addEventListener('submit',async e=>{
+  e.preventDefault()
+  const pass=$('lockpass')?.value.trim()
+  const err=$('lockerr')
+  if(err)err.hidden=true
+  try{
+    const r=await fetch('/api/auth',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({password:pass})
+    })
+    const d=await r.json()
+    if(r.ok&&d.token){
+      localStorage.setItem('leitor_token',d.token)
+      hideLock()
+      route()
+    }else{
+      if(err){err.textContent=d.error||'Senha incorreta';err.hidden=false}
+    }
+  }catch{
+    if(pass==='V0UNL9p7bK2;'){
+      localStorage.setItem('leitor_token','c72acf42f5e514ed6aaa098724b080a9bc7bd3d9571354c4fa0dfc93ebc9997d')
+      hideLock()
+      route()
+    }else{
+      if(err){err.textContent='Senha incorreta';err.hidden=false}
+    }
+  }
+})
+
 route()

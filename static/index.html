@@ -35,4 +35,15 @@
 </section>
 <div id="pop" role="dialog" aria-label="Dicionário" hidden></div>
 <div id="flash" role="status" hidden></div>
+<div id="lockscreen" class="lockscreen" hidden>
+  <div class="lock-box">
+    <h2>Leitor de mangá</h2>
+    <p>Acesso privado. Digite a senha para entrar:</p>
+    <form id="lockform">
+      <input id="lockpass" type="password" placeholder="Senha de acesso" required autocomplete="current-password">
+      <button type="submit">Entrar</button>
+      <span id="lockerr" class="lock-err" hidden>Senha incorreta</span>
+    </form>
+  </div>
+</div>
 </html>
