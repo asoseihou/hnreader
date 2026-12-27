@@ -27,15 +27,19 @@ async function sync(me, body) {
     const at = Number(doc.p?.updated);
     return { key, base, doc, lido: Number.isFinite(at) && at > 0 ? at : null };
   });
-  const [account] = await db.query('update usuarios set visto = now(), rev = rev + $2 where id = $1 returning rev', [me, clean.length ? 1 : 0]);
-  if (!account) throw db.fail('Esta conta não existe mais.', 401);
   // Só grava por cima da versão que este aparelho conhecia; o resto volta para ele juntar.
-  const ok = clean.length ? (await db.query(`insert into leituras(usuario, chave, doc, lido, rev)
-    select $1::int, i.key, i.doc, i.lido, $3::int from jsonb_to_recordset($2::jsonb) as i(key text, base int, doc jsonb, lido float8)
-    where i.base > 0 or (select count(*) from leituras where usuario = $1::int) < ${TITLES}
-    on conflict(usuario, chave) do update set doc = excluded.doc, lido = excluded.lido, rev = excluded.rev
-    where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
-    returning chave`, [me, JSON.stringify(clean), account.rev])).map(r => r.chave) : [];
+  // Um comando só: a linha da conta fica travada até o fim, e dois aparelhos ao mesmo tempo entram em fila sem perder revisão.
+  const [account] = await db.query(`with c as (
+      update usuarios set visto = now(), rev = rev + (jsonb_array_length($2::jsonb) > 0)::int where id = $1::int returning rev),
+    g as (insert into leituras(usuario, chave, doc, lido, rev)
+      select $1::int, i.key, i.doc, i.lido, c.rev from c, jsonb_to_recordset($2::jsonb) as i(key text, base int, doc jsonb, lido float8)
+      where i.base > 0 or (select count(*) from leituras where usuario = $1::int) < ${TITLES}
+      on conflict(usuario, chave) do update set doc = excluded.doc, lido = excluded.lido, rev = excluded.rev
+      where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
+      returning chave)
+    select c.rev, coalesce((select jsonb_agg(chave) from g), '[]') as ok from c`, [me, JSON.stringify(clean)]);
+  if (!account) throw db.fail('Esta conta não existe mais.', 401);
+  const { ok } = account;
   const fresh = await db.query('select chave, rev, doc from leituras where usuario = $1 and rev > $2 and not (chave = any($3::text[])) order by rev', [me, since, ok]);
   await usage(body.uso);
   return { rev: account.rev, ok, rows: fresh.map(r => [r.chave, r.rev, r.doc]) };
