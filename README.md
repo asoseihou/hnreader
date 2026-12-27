@@ -15,3 +15,10 @@ Catálogo, leitura e estudo de japonês num app de Windows feito em Rust com Tau
 
 Teclas: `←` avança, `→` volta, `D` página dupla, `T` texto do OCR, `Esc` fecha. No Índice: `↑` `↓` navegam, `Enter` abre, `/` busca. No toque: esquerda avança, direita volta, meio mostra os controles.
 
+## Site
+
+`static/`, `api/` e `middleware.js` rodam na Vercel, atrás de senha. São necessários a variável `LEITOR_PASSWORD` e um Redis da Upstash ligado ao projeto; sem os dois, ninguém entra. Três erros bloqueiam por 24 horas.
+
+## Créditos
+
+Dataset: patelris (CC BY 4.0). Dicionário: JMdict © EDRDG (CC BY-SA 4.0). Análise de frases: Lindera e IPADIC. OCR: mokuro (GPL-3.0). Capítulos: MangaDex e seus grupos.

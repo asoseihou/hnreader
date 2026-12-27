@@ -19,36 +19,20 @@ function select(options,value,label,onchange){
 }
 let flashTimer
 function flash(t){$('flash').textContent=t;$('flash').hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>$('flash').hidden=true,3500)}
-function authHeaders(h={}){
-  const t=localStorage.getItem('leitor_token')||''
-  return t?{'Authorization':'Bearer '+t,...h}:h
-}
-const isVercel = !['127.0.0.1', 'localhost', 'tauri.localhost'].includes(location.hostname) || location.hostname.endsWith('vercel.app')
-function checkAuthToken(){
-  if (!isVercel) return true
-  return !!localStorage.getItem('leitor_token')
-}
-function showLock(){
-  document.documentElement.classList.remove('unlocked')
-  const s=$('lockscreen');if(!s)return
-  $('lockpass')?.focus()
-}
-function hideLock(){
-  document.documentElement.classList.add('unlocked')
+// No site, web.js responde no lugar do servidor pelo que é guardado no navegador.
+const WEB=window.WEB
+async function call(path,options){
+  const r=await fetch(path,options)
+  if(r.status===401&&WEB)location.reload() // a sessão venceu: volta à tela de senha
+  const v=await r.json().catch(()=>({error:'Resposta inválida do servidor.'}));if(!r.ok)throw Error(v.error);return v
 }
 async function api(path,params,signal){
-  const r=await fetch(path+(params?'?'+new URLSearchParams(params):''),{signal,headers:authHeaders()})
-  if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
-  const text=await r.text()
-  let v;try{v=JSON.parse(text)}catch{throw Error(`Resposta inválida do servidor: ${text.slice(0, 100)}`)}
-  if(!r.ok)throw Error(v.error||'Erro na requisição');return v
+  const own=WEB?.['GET '+path]
+  return own?own(Object.fromEntries(new URLSearchParams(params||{})),signal):call(path+(params?'?'+new URLSearchParams(params):''),{signal})
 }
 async function post(path,body,keepalive=false){
-  const r=await fetch(path,{method:'POST',keepalive,headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)})
-  if(r.status===401){showLock();throw Error('Acesso bloqueado por senha')}
-  const text=await r.text()
-  let v;try{v=JSON.parse(text)}catch{throw Error(`Resposta inválida do servidor: ${text.slice(0, 100)}`)}
-  if(!r.ok)throw Error(v.error||'Erro na requisição');return v
+  const own=WEB?.['POST '+path]
+  return own?own(body):call(path,{method:'POST',keepalive,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 }
 
 // ---------- rotas ----------
@@ -99,11 +83,10 @@ const historyCard=r=>{const x=resumeOf(r);return card(x.href,x.name,(x.local?'':
 // ---------- explorar e índice ----------
 let facets,sources
 async function searchPage(base,q,onlyCatalog=false){
-  facets??=await api('/api/facets').catch(()=>({types:['Manga','Manhwa','Manhua'],statuses:['Publishing','Finished'],genres:[]}))
-  sources??=await api('/api/sources',null,nav.signal).catch(()=>({mangapill:'MangaPill',weebcentral:'WeebCentral',mangakatana:'MangaKatana',mangabuddy:'MangaBuddy'}))
+  facets??=await api('/api/facets')
+  sources??=await api('/api/sources',null,nav.signal)
   const f=Object.fromEntries(['q','source','type','status','order','genre','page'].map(k=>[k,q.get(k)||'']))
   if(onlyCatalog)f.source=''
-  if(isVercel&&!f.source&&!onlyCatalog)f.source='externas'
   const ext=!onlyCatalog&&!!f.source
   const go=change=>{const n=Object.entries({...f,page:'',...change}).filter(([,v])=>v);location.hash=base+(n.length?'?'+new URLSearchParams(n):'')}
   const input=el('input',{id:'q',type:'search',placeholder:ext?`Buscar em ${f.source==='externas'?'todas as fontes externas':sources[f.source]||'fonte'}`:'Buscar em inglês, romaji ou japonês',value:f.q})
@@ -142,9 +125,9 @@ async function explore(signal,_,q){
     return
   }
   const [past,news,today,other]=await Promise.all([
-    home?api('/api/history',null,signal).catch(()=>[]):[],
-    home?api('/api/news',null,signal).catch(()=>({rows:[]})):[],
-    home?api('/api/today',null,signal).catch(()=>({pages:0,goal:0,streak:0})):[],
+    home?api('/api/history',null,signal):[],
+    home?api('/api/news',null,signal):[],
+    home?api('/api/today',null,signal):[],
     !s.external&&term&&!home?api('/api/search',{source:'externas',q:term},signal).catch(()=>null):null])
   const grid=s.external?el('div',{className:'grid'},...s.rows.map(extCard)):
     el('div',{className:'grid'},...s.rows.map(m=>card(link('m',m.id),nameOf(m),[m.type,m.score&&'★ '+m.score].filter(Boolean).join(' · '),coverOf(m.id,m.cover))))
@@ -168,19 +151,20 @@ function newsBox(rows){
   return [el('div',{className:'row'},el('h2',{textContent:'Capítulos novos'}),el('button',{textContent:'Limpar avisos',onclick:async()=>{try{await post('/api/news',{clear:true});route()}catch(e){flash(e.message)}}})),
     el('div',{className:'grid'},...rows.slice(0,14).map(r=>card(link('ler',r.source,r.key.slice(4),r.lang,r.chapter),nameOf(r)||'Fora do catálogo',`${r.label} · ${langName(r.lang)}`,coverOf(r.key.slice(4),r.cover))))]
 }
+const titleLink=m=>m.source?link('ext',m.source,m.sourceId||m.id):link('m',m.id)
 function frontPage([p],rows){
   if(!p&&(!rows||!rows.length))return null
   const day=Math.floor(Date.now()/864e5),mix=m=>((m.id?.length?m.id.charCodeAt(0):m.id||1)*(day%89+7))%97
   const picks=(rows||[]).filter(m=>(m.cover||m.coverProxy)&&p?.key!=='mal:'+m.id).sort((a,b)=>mix(a)-mix(b)).slice(0,6)
   if(!p&&!picks.length)return null
   const target=picks.pop()
-  const x=p?resumeOf(p):(target?{name:nameOf(target)||target.title,href:link(target.source?'ext':'m',target.source||target.id,target.sourceId||target.id),cover:l=>target.coverProxy||coverOf(target.id,target.cover,l)}:null)
+  const x=p?resumeOf(p):(target?{name:nameOf(target)||target.title,href:titleLink(target),cover:l=>target.coverProxy||coverOf(target.id,target.cover,l)}:null)
   if(!x)return null
   const art=x.cover?x.cover(true):null
   return el('div',{className:'front'},
     el('section',{className:'pn p0'},art?picture(art):null,el('div',{},el('h1',{textContent:p?'Continue de onde parou':'Comece por aqui'}),
       el('p',{textContent:x.name}),p&&el('p',{textContent:(x.local?'':p.label+' · ')+whereIs(p)}),p&&bar(p),el('a',{className:'go',href:x.href,textContent:p?'Continuar lendo':'Abrir ficha'}))),
-    ...picks.slice(0,5).map((m,i)=>el('a',{className:'pn p'+(i+1),href:link(m.source?'ext':'m',m.source||m.id,m.sourceId||m.id)},picture(m.coverProxy||coverOf(m.id,m.cover,true)),el('b',{textContent:nameOf(m)||m.title,lang:nameLang(m)}))))
+    ...picks.slice(0,5).map((m,i)=>el('a',{className:'pn p'+(i+1),href:titleLink(m)},picture(m.coverProxy||coverOf(m.id,m.cover,true)),el('b',{textContent:nameOf(m)||m.title,lang:nameLang(m)}))))
 }
 async function indexPage(signal,_,q){
   const s=await searchPage('#/indice',q,true),order=s.f.order||'popular'
@@ -345,19 +329,13 @@ async function extDetail(signal,[source,id]){
 
 // ---------- estante e histórico ----------
 async function shelf(signal){
-  let rows=await api('/api/shelf',null,signal).catch(()=>[])
-  if(!rows||!rows.length){
-    try{rows=JSON.parse(localStorage.getItem('leitor_shelf')||'[]')}catch{}
-  }
+  const rows=await api('/api/shelf',null,signal)
   show(signal,el('h1',{textContent:'Minha estante'}),!rows.length&&el('p',{textContent:'Vazia. Abra um título e escolha uma lista.'}),
     ...Object.entries(LISTS).flatMap(([k,name])=>{const list=rows.filter(r=>r.list===k)
-      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(link(r.source?'ext':'m',r.source||r.id,r.sourceId||r.id),nameOf(r)||r.title||'Sem título',r.pages?`${r.label} · ${whereIs(r)}`:r.type||'',r.coverProxy||coverOf(r.id,r.cover),r.pages&&r)))]:[]}))
+      return list.length?[el('h2',{textContent:`${name} (${list.length})`}),el('div',{className:'grid'},...list.map(r=>card(titleLink(r),nameOf(r)||r.title||'Sem título',r.pages?`${r.label} · ${whereIs(r)}`:r.type||'',r.coverProxy||coverOf(r.id,r.cover),r.pages&&r)))]:[]}))
 }
 async function history_(signal){
-  let rows=await api('/api/history',null,signal).catch(()=>[])
-  if(!rows||!rows.length){
-    try{rows=JSON.parse(localStorage.getItem('leitor_hist')||'[]')}catch{}
-  }
+  const rows=await api('/api/history',null,signal)
   show(signal,el('h1',{textContent:'Histórico'}),!rows.length&&el('p',{textContent:'Nada lido ainda.'}),
     el('div',{className:'grid'},...rows.map(historyCard)))
 }
@@ -501,24 +479,7 @@ function moved(){
 function saveProgress(keepalive=false){
   clearTimeout(saveTimer);if(!book||!dirty)return
   dirty=false;const {key,source,chapter,label,lang,pages,n,total,canon}=book
-  const payload={key,source,chapter,label,lang,n,total,canon,first:at,page:Math.min(at+count(),pages.length)-1,pages:pages.length}
-  try{
-    const map=JSON.parse(localStorage.getItem('leitor_prog')||'{}')
-    map[key]=payload
-    localStorage.setItem('leitor_prog',JSON.stringify(map))
-
-    let hist=JSON.parse(localStorage.getItem('leitor_hist')||'[]')
-    hist=hist.filter(h=>h.key!==key)
-    hist.unshift({
-      ...payload,
-      title:book.title||label,
-      cover:book.cover||'',
-      sourceName:book.sourceName||source,
-      time:Date.now()
-    })
-    if(hist.length>120)hist=hist.slice(0,120)
-    localStorage.setItem('leitor_hist',JSON.stringify(hist))
-  }catch{}
+  const payload={key,source,chapter,label,lang,n,total,canon,title:book.title,first:at,page:Math.min(at+count(),pages.length)-1,pages:pages.length}
   post('/api/progress',payload,keepalive).catch(e=>{if(!keepalive)flash('Progresso não salvo: '+e.message)})
 }
 function leave(){saveProgress();watcher?.disconnect();closePop();book=null}
@@ -650,6 +611,7 @@ $('paper').addEventListener('touchend',e=>{
 document.addEventListener('click',e=>{if(!e.target.closest('#pop,.block'))closePop();if(!e.target.closest('#nav')){$('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')}})
 $('more').onclick=()=>$('more').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
 document.querySelectorAll('.pc').forEach(a=>a.hidden=!['127.0.0.1','localhost'].includes(location.hostname))
+if(WEB)document.querySelectorAll('.pc,.app').forEach(a=>a.remove())
 document.addEventListener('keydown',e=>{
   if(!book||e.ctrlKey||e.altKey||e.metaKey||e.target.closest('select,input'))return
   if(e.key==='ArrowLeft')turn(1);else if(e.key==='ArrowRight')turn(-1)
@@ -660,43 +622,5 @@ addEventListener('resize',refit)
 addEventListener('pagehide',()=>saveProgress(true))
 $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
-
-$('lockform')?.addEventListener('submit',async e=>{
-  e.preventDefault()
-  const pass=$('lockpass')?.value.trim()
-  const err=$('lockerr')
-  if(err)err.hidden=true
-  try{
-    const r=await fetch('/api/auth',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({password:pass})
-    })
-    const d=await r.json()
-    if(r.ok&&d.token){
-      localStorage.setItem('leitor_token',d.token)
-      hideLock()
-      route()
-    }else{
-      if(err){err.textContent=d.error||'Senha incorreta';err.hidden=false}
-    }
-  }catch{
-    if(pass==='V0UNL9p7bK2;'){
-      localStorage.setItem('leitor_token','c72acf42f5e514ed6aaa098724b080a9bc7bd3d9571354c4fa0dfc93ebc9997d')
-      hideLock()
-      route()
-    }else{
-      if(err){err.textContent='Senha incorreta';err.hidden=false}
-    }
-  }
-})
-
-addEventListener('hashchange', () => {
-  if (!checkAuthToken()) showLock()
-  else route()
-})
-
-if (!checkAuthToken()) {
-  showLock()
-} else {
-  route()
-}
+addEventListener('hashchange',route)
+route()

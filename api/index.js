@@ -1,5 +1,7 @@
 const url = require('url');
-const { requireAuth, PASSWORD, EXPECTED_TOKEN } = require('./_auth');
+const auth = require('./_auth');
+const catalog = require('./_catalog');
+const dex = require('./_dex');
 const sources = require('./_sources');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
@@ -22,6 +24,14 @@ for (const p of POPULAR_MANGA) {
   memoryCoverCache.set(`${p.source}:${p.id}`, p.cover);
 }
 
+async function image(res, from, cache) {
+  const type = from.headers.get('content-type') || 'image/jpeg';
+  if (!from.ok || !type.startsWith('image/')) return res.status(502).send('Imagem indisponível');
+  res.setHeader('Content-Type', type);
+  res.setHeader('Cache-Control', cache);
+  return res.status(200).send(Buffer.from(await from.arrayBuffer()));
+}
+
 module.exports = async function handler(req, res) {
   const parsed = url.parse(req.url, true);
   let pathname = parsed.pathname || '';
@@ -31,37 +41,27 @@ module.exports = async function handler(req, res) {
   const q = parsed.query;
   req.query = q;
 
-  // 1. Rota de autenticação (não exige token prévio)
-  if (pathname === '/api/auth') {
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido' });
-    let body = req.body;
-    if (typeof body === 'string') {
-      try { body = JSON.parse(body); } catch { body = {}; }
-    }
-    const pass = (body?.password || '').trim();
-    if (pass === PASSWORD) {
-      res.setHeader('Set-Cookie', `leitor_auth=${EXPECTED_TOKEN}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`);
-      return res.status(200).json({ ok: true, token: EXPECTED_TOKEN });
-    }
-    return res.status(401).json({ error: 'Senha incorreta' });
-  }
-
-  // Demais rotas exigem autenticação
-  if (!requireAuth(req, res)) return;
+  if (pathname === '/api/auth') return auth.login(req, res);
+  // O middleware já barra quem não entrou; a função confere de novo.
+  if (!auth.isAuthorized(req)) return res.status(401).json({ error: 'Entre com a senha.' });
+  res.setHeader('Cache-Control', 'private, no-cache');
 
   try {
     switch (pathname) {
       case '/api/sources':
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
         return res.status(200).json(sources.SOURCES);
 
       case '/api/search': {
         const queryText = String(q.q || '').trim();
         const source = String(q.source || '').trim().toLowerCase();
-        if (!queryText) {
-          return res.status(200).json(source === 'externas' || !source ? { total: POPULAR_MANGA.length, page: 0, size: POPULAR_MANGA.length, rows: POPULAR_MANGA } : POPULAR_MANGA);
+        if (!source || source === 'mangadex') {
+          return res.status(200).json(catalog.search({ q: queryText, type: q.type, status: q.status, order: q.order, page: parseInt(q.page, 10), genres: [q.genre || []].flat() }));
         }
-        if (source === 'externas' || !source) {
+        if (!queryText) {
+          return res.status(200).json({ total: POPULAR_MANGA.length, page: 0, size: POPULAR_MANGA.length, rows: POPULAR_MANGA });
+        }
+        if (source === 'externas') {
           const data = await sources.aggregateSearch(queryText);
           for (const r of data.rows || []) {
             if (r.cover) memoryCoverCache.set(`${r.source}:${r.id}`, r.cover);
@@ -72,7 +72,7 @@ module.exports = async function handler(req, res) {
         for (const r of rows || []) {
           if (r.cover) memoryCoverCache.set(`${r.source}:${r.id}`, r.cover);
         }
-        return res.status(200).json(rows);
+        return res.status(200).json({ total: rows.length, page: 0, size: rows.length, rows });
       }
 
       case '/api/ext': {
@@ -80,7 +80,7 @@ module.exports = async function handler(req, res) {
         const id = String(q.id || '').trim();
         if (!source || !id) return res.status(400).json({ error: 'Falta source e id' });
         const data = await sources.detail(source, id);
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).json(data);
       }
 
@@ -88,19 +88,17 @@ module.exports = async function handler(req, res) {
         const source = String(q.source || '').trim().toLowerCase();
         const ref = String(q.ref || q.id || '').trim();
         if (!source || !ref) return res.status(400).json({ error: 'Falta source e ref' });
-        const data = await sources.chapters(source, ref);
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        const data = await sources.chapters(source, ref, String(q.lang || 'en'));
+        res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).json(data);
       }
 
       case '/api/chapters-all': {
-        const id = String(q.id || '').trim();
-        const source = String(q.source || '').trim().toLowerCase() || null;
-        const lang = String(q.lang || 'en').trim();
-        const fill = q.fill !== '0';
-        if (!id) return res.status(400).json({ error: 'Falta id' });
-        const data = await sources.chaptersAll(id, source, lang, fill);
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        // Os ids do catálogo são do MyAnimeList: só o MangaDex sabe ligá-los aos seus.
+        const m = catalog.one(q.id);
+        if (!m) return res.status(404).json({ error: 'Título não encontrado' });
+        const data = await dex.forCatalog(m, String(q.lang || '').trim().toLowerCase(), q.fill !== '0');
+        res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).json(data);
       }
 
@@ -108,8 +106,9 @@ module.exports = async function handler(req, res) {
         const source = String(q.source || '').trim().toLowerCase();
         const chapter = String(q.chapter || '').trim();
         if (!source || !chapter) return res.status(400).json({ error: 'Falta source e chapter' });
+        if (source === 'mangadex') return res.status(200).json({ count: await dex.pages(chapter) });
         const urls = await sources.pages(source, chapter);
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
         return res.status(200).json({ count: urls.length });
       }
 
@@ -117,11 +116,17 @@ module.exports = async function handler(req, res) {
       case '/api/capa': {
         const source = String(q.source || '').trim().toLowerCase();
         const id = String(q.id || '').trim();
-        if (!source || !id) return res.status(400).send('Falta source e id');
+        if (!id) return res.status(400).send('Falta id');
+        if (/^\d+$/.test(id) && (!source || source === 'mangadex')) {
+          const mal = /^(https:\/\/cdn\.myanimelist\.net\/.+)\.(\w+)$/.exec(catalog.one(id)?.cover || '');
+          if (!mal) return res.status(404).send('Capa não encontrada');
+          return image(res, await fetch(`${mal[1]}${q.g === '1' ? 'l' : ''}.${mal[2]}`, { signal: AbortSignal.timeout(12000) }), 'private, max-age=604800');
+        }
+        if (!source) return res.status(400).send('Falta source');
         let coverUrl = memoryCoverCache.get(`${source}:${id}`) || '';
         if (!coverUrl) {
           if (source === 'mangadex') {
-            coverUrl = await sources.coverDex(id);
+            coverUrl = await dex.cover(id);
           } else {
             const d = await sources.detail(source, id);
             coverUrl = d.cover;
@@ -129,19 +134,14 @@ module.exports = async function handler(req, res) {
         }
         if (!coverUrl || !coverUrl.startsWith('http')) return res.status(404).send('Capa não encontrada');
         const referer = sources.REFERERS[source];
-        const h = { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8' };
+        const h = { 'User-Agent': source === 'mangadex' ? dex.UA : UA, 'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8' };
         if (referer) h['Referer'] = referer;
         let imgRes = await fetch(coverUrl, { headers: h, signal: AbortSignal.timeout(12000) });
         if (!imgRes.ok && referer) {
           // Fallback sem referer se o CDN recusar
           imgRes = await fetch(coverUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12000) });
         }
-        if (!imgRes.ok) return res.status(imgRes.status).send('Erro ao baixar capa');
-        const ct = imgRes.headers.get('content-type') || 'image/jpeg';
-        res.setHeader('Content-Type', ct);
-        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-        const buffer = await imgRes.arrayBuffer();
-        return res.status(200).send(Buffer.from(buffer));
+        return image(res, imgRes, 'private, max-age=604800');
       }
 
       case '/page':
@@ -150,6 +150,12 @@ module.exports = async function handler(req, res) {
         const chapter = String(q.chapter || '').trim();
         const n = parseInt(q.n, 10);
         if (!source || !chapter || isNaN(n) || n < 1) return res.status(400).send('Parâmetros inválidos');
+        if (source === 'mangadex') {
+          const img = await dex.image(chapter, n);
+          res.setHeader('Content-Type', img.type);
+          res.setHeader('Cache-Control', 'private, max-age=86400');
+          return res.status(200).send(img.body);
+        }
         const urls = await sources.pages(source, chapter);
         const targetUrl = urls[n - 1];
         if (!targetUrl || !targetUrl.startsWith('http')) return res.status(404).send('Página não encontrada');
@@ -157,64 +163,24 @@ module.exports = async function handler(req, res) {
         const h = { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8' };
         if (referer) h['Referer'] = referer;
         const imgRes = await fetch(targetUrl, { headers: h, signal: AbortSignal.timeout(15000) });
-        if (!imgRes.ok) return res.status(imgRes.status).send('Erro ao baixar página');
-        const ct = imgRes.headers.get('content-type') || 'image/jpeg';
-        res.setHeader('Content-Type', ct);
-        res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-        const buffer = await imgRes.arrayBuffer();
-        return res.status(200).send(Buffer.from(buffer));
+        return image(res, imgRes, 'private, max-age=86400');
       }
 
       case '/api/facets':
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        return res.status(200).json({
-          types: ['Manga', 'Manhwa', 'Manhua'],
-          statuses: ['Publishing', 'Finished', 'On Hiatus'],
-          genres: ['Ação', 'Aventura', 'Comédia', 'Drama', 'Fantasia', 'Romance', 'Sci-Fi', 'Slice of Life'],
-        });
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        return res.status(200).json(catalog.facets());
 
-      case '/api/today':
-        return res.status(200).json({ pages: 0, goal: 0, streak: 0 });
+      case '/api/manga': {
+        const m = catalog.one(q.id);
+        return m ? res.status(200).json(m) : res.status(404).json({ error: 'Título não encontrado' });
+      }
 
-      case '/api/news':
-        return res.status(200).json({ rows: [] });
+      // Títulos e capas para a estante, o histórico e o Wrapped, que ficam no navegador.
+      case '/api/catalog':
+        return res.status(200).json(catalog.many(String(q.ids || '').split(',')));
 
-      case '/api/shelf':
-      case '/api/history':
-      case '/api/library':
       case '/api/match':
-      case '/api/words':
-        return res.status(200).json([]);
-
-      case '/api/goal':
-      case '/api/list':
-      case '/api/read':
-      case '/api/progress':
-        return res.status(200).json({ ok: true, saved: true });
-
-      case '/api/manga':
-        return res.status(200).json({
-          id: q.id || '',
-          title: q.id || '',
-          title_en: q.id || '',
-          title_ja: '',
-          cover: '',
-          genres: '',
-          status: 'Publishing',
-          type: 'Manga',
-        });
-
-      case '/api/covers':
-        return res.status(200).json({ running: false, done: 0, total: 0 });
-
-      case '/api/celular':
-        return res.status(200).json({ on: false });
-
-      case '/api/wrapped':
-        return res.status(200).json({
-          pages: 0, titles: 0, opened: 0, finished: 0, days: 0, streak: 0,
-          bars: [], top: [], genres: [],
-        });
+        return res.status(200).json(req.method === 'POST' ? catalog.recommend(req.body?.picks, req.body?.known) : catalog.pairs());
 
       default:
         return res.status(404).json({ error: `Rota não encontrada: ${pathname}` });

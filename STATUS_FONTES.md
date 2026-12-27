@@ -6,7 +6,7 @@ Este documento detalha o funcionamento, arquitetura e estado dos extratores de m
 
 ## 1. Arquitetura Geral
 
-O aplicativo opera em duas modalidades com paridade funcional para leitura externa:
+O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem, backup e aviso de capítulo novo existem só no PC:
 
 1. **Desktop (Tauri + Rust)**:
    - Backend nativo em `src-tauri/src/sources.rs`.
@@ -14,20 +14,21 @@ O aplicativo opera em duas modalidades com paridade funcional para leitura exter
    - Servidor HTTP interno Axum na porta `4180`.
 
 2. **Web / Vercel (Serverless)**:
-   - Arquivos estáticos servidos nativamente pela pasta `public/`.
-   - **Uma única Serverless Function** em `api/index.js` (com rewrites no `vercel.json`), respeitando o limite de até 12 funções do plano Hobby da Vercel.
-   - Módulos auxiliares com prefixo `_` (`api/_sources.js` e `api/_auth.js`) que não contam como funções serverless.
-   - Histórico, progresso de leitura e estante persistidos no `localStorage` do dispositivo (celular ou PC).
+   - As telas são as mesmas do app, servidas direto de `static/`.
+   - `middleware.js` roda antes de tudo e barra quem não entrou, inclusive nos arquivos.
+   - Uma única função em `api/index.js`; os módulos com prefixo `_` não viram rotas.
+   - Catálogo do MyAnimeList em `api/_catalogo.json.gz`, gerado por `ferramentas/catalogo_web.py`.
+   - Histórico, progresso, estante e meta ficam no navegador de cada pessoa (`static/web.js`).
 
 ---
 
-## 2. Autenticação Privada por Senha
+## 2. Senha do site
 
-- **Senha Padrão**: `V0UNL9p7bK2;` (ou configurável via variável de ambiente `LEITOR_PASSWORD` na Vercel).
-- **Mecanismo**:
-  - Endpoint `POST /api/auth` valida a senha e emite um token HMAC SHA-256 e cookie `leitor_auth`.
-  - Frontend envia o token no cabeçalho `Authorization: Bearer <token>` em todas as chamadas.
-  - Tela inicial bloqueada por padrão via script inline no `index.html`, liberando a navegação apenas após autenticação.
+- A senha existe só na variável `LEITOR_PASSWORD` da Vercel. Nada no código, nem valor padrão.
+- Sem a variável, ou sem o Redis de tentativas, ninguém entra.
+- Três erros bloqueiam o endereço de quem tentou por 24 horas. O Redis (Upstash, plano grátis) guarda só a contagem.
+- Trocar a senha na Vercel e publicar de novo desconecta todo mundo.
+- O app do PC não usa senha.
 
 ---
 
@@ -47,16 +48,16 @@ O aplicativo opera em duas modalidades com paridade funcional para leitura exter
 
 Todos os endpoints são atendidos pela função centralizadora `api/index.js`:
 
-- `POST /api/auth`: Validação de senha e emissão de token.
+- `GET` e `POST /api/auth`: tela de senha e entrada. A única rota aberta.
 - `GET /api/sources`: Retorna o mapa de fontes disponíveis.
-- `GET /api/search?source=&q=`: Busca agregada (`source=externas`) ou individual. Sem `q`, retorna títulos populares mundiais.
+- `GET /api/search`: catálogo com filtros; com `source`, busca na fonte externa.
 - `GET /api/ext?source=&id=`: Ficha detalhada do mangá na fonte.
 - `GET /api/chapters?source=&ref=`: Lista completa de capítulos.
-- `GET /api/chapters-all?id=&source=&lang=&fill=`: Capítulos combinados com fallback entre fontes.
+- `GET /api/chapters-all?id=&lang=&fill=`: capítulos de um título do catálogo, pelo MangaDex.
 - `GET /api/pages?source=&chapter=`: Contagem e lista de páginas do capítulo.
 - `GET /capa?source=&id=`: Proxy de capa com cabeçalhos de CDN e cache.
 - `GET /page?source=&chapter=&n=`: Proxy de página individual com suporte a referer e streaming.
-- `GET /api/facets`, `/api/today`, `/api/news`, `/api/shelf`, `/api/history`, `/api/library`, `/api/ocr`, `/api/match`, `/api/wrapped`, `/api/words`: Endpoints de compatibilidade e sincronização.
+- `GET /api/facets`, `/api/manga`, `/api/catalog`, `/api/match`: dados do catálogo.
 
 ---
 

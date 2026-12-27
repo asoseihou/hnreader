@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## Não lançada
+
+- Site: nada abre sem a senha, que saiu do código. Três erros bloqueiam por 24 horas.
+- Site: catálogo completo, filtros, Match, Wrapped, estante, meta e progresso como no app.
+- Site: capas e idiomas do MangaDex corrigidos; o capítulo reabre na página certa.
+- O app do PC e o acesso pelo celular não ficam mais presos na tela de senha.
+
 ## 1.2.0 — 2026-12-26
 
 - "Já li até…" na ficha marca de uma vez os capítulos lidos fora do app. Não conta na meta nem no Wrapped, e dá para corrigir ou desfazer.

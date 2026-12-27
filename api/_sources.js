@@ -1,3 +1,5 @@
+const dex = require('./_dex');
+
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
 const SOURCES = {
@@ -20,7 +22,6 @@ const searchCache = new Map();
 const detailCache = new Map();
 const chaptersCache = new Map();
 const pagesCache = new Map();
-const dexCoverCache = new Map();
 
 function unescapeHtml(s) {
   if (!s) return '';
@@ -72,104 +73,7 @@ async function fetchHtml(url, referer, extraHeaders = {}) {
 // =========================================================================
 // 1. MangaDex
 // =========================================================================
-async function searchDex(q) {
-  const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(q)}&limit=25&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive`, {
-    headers: { 'User-Agent': 'HNReader/1.0' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.data || []).map(it => {
-    const title = it.attributes?.title?.en || it.attributes?.title?.ja || Object.values(it.attributes?.title || {})[0] || 'Sem título';
-    const coverFile = it.relationships?.find(r => r.type === 'cover_art')?.attributes?.fileName;
-    if (coverFile) {
-      dexCoverCache.set(it.id, coverFile);
-    }
-    const cover = coverFile ? `https://uploads.mangadex.org/covers/${it.id}/${coverFile}.256.jpg` : '';
-    return {
-      id: it.id, sourceId: it.id, title, cover,
-      source: 'mangadex', sourceName: 'MangaDex',
-      coverProxy: `/capa?source=mangadex&id=${encodeURIComponent(it.id)}`
-    };
-  });
-}
-
-async function detailDex(id) {
-  const res = await fetch(`https://api.mangadex.org/manga/${id}?includes[]=cover_art`, {
-    headers: { 'User-Agent': 'HNReader/1.0' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) throw new Error('Mangá não encontrado no MangaDex');
-  const d = await res.json();
-  const m = d.data;
-  const title = m.attributes?.title?.en || m.attributes?.title?.ja || Object.values(m.attributes?.title || {})[0] || id;
-  const desc = m.attributes?.description?.en || m.attributes?.description?.pt || Object.values(m.attributes?.description || {})[0] || '';
-  const coverFile = m.relationships?.find(r => r.type === 'cover_art')?.attributes?.fileName;
-  if (coverFile) {
-    dexCoverCache.set(id, coverFile);
-  }
-  const cover = coverFile ? `https://uploads.mangadex.org/covers/${id}/${coverFile}.256.jpg` : '';
-  return {
-    source: 'mangadex', sourceName: 'MangaDex',
-    id, title, cover, description: desc,
-    coverProxy: `/capa?source=mangadex&id=${encodeURIComponent(id)}`
-  };
-}
-
-async function chaptersDex(id, lang = 'en') {
-  const langParam = lang === 'pt-br' ? 'translatedLanguage[]=pt-br&translatedLanguage[]=pt' : 'translatedLanguage[]=en&translatedLanguage[]=pt-br';
-  let res = await fetch(`https://api.mangadex.org/manga/${id}/feed?limit=100&order[chapter]=asc&${langParam}&contentRating[]=safe&contentRating[]=suggestive`, {
-    headers: { 'User-Agent': 'HNReader/1.0' },
-    signal: AbortSignal.timeout(9000),
-  });
-  let data = await res.json();
-  let chs = data.data || [];
-  // Se não achar no idioma, busca sem filtro de idioma
-  if (!chs.length) {
-    res = await fetch(`https://api.mangadex.org/manga/${id}/feed?limit=100&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive`, {
-      headers: { 'User-Agent': 'HNReader/1.0' },
-      signal: AbortSignal.timeout(9000),
-    });
-    data = await res.json();
-    chs = data.data || [];
-  }
-  const rows = chs.map(c => {
-    const n = c.attributes?.chapter || '';
-    const title = c.attributes?.title ? `Capítulo ${n}: ${c.attributes.title}` : `Capítulo ${n || 'Especial'}`;
-    return {
-      id: c.id,
-      n: numberText(n || title),
-      title,
-      lang: c.attributes?.translatedLanguage || 'en',
-      pages: c.attributes?.pages || 0,
-      by: ''
-    };
-  });
-  rows.sort((a, b) => (parseFloat(a.n) || 0) - (parseFloat(b.n) || 0));
-  return rows;
-}
-
-async function pagesDex(chapterId) {
-  const res = await fetch(`https://api.mangadex.org/at-home/server/${chapterId}`, {
-    headers: { 'User-Agent': 'HNReader/1.0' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) throw new Error('Não foi possível obter páginas do capítulo no MangaDex');
-  const d = await res.json();
-  const hash = d.chapter?.hash;
-  const files = d.chapter?.data || [];
-  return files.map(f => `${d.baseUrl}/data/${hash}/${f}`);
-}
-
-async function coverDex(id) {
-  let coverFile = dexCoverCache.get(id);
-  if (!coverFile) {
-    const d = await detailDex(id);
-    coverFile = dexCoverCache.get(id);
-  }
-  if (!coverFile) return '';
-  return `https://uploads.mangadex.org/covers/${id}/${coverFile}.256.jpg`;
-}
+// Em _dex.js, com as mesmas regras do app em Rust.
 
 // =========================================================================
 // 2. MangaPill
@@ -437,7 +341,7 @@ async function search(source, q) {
 
   let rows = [];
   switch (source) {
-    case 'mangadex': rows = await searchDex(q); break;
+    case 'mangadex': rows = await dex.search(q); break;
     case 'mangapill': rows = await searchPill(q); break;
     case 'weebcentral': rows = await searchWC(q); break;
     case 'mangakatana': rows = await searchKatana(q); break;
@@ -470,7 +374,7 @@ async function detail(source, id) {
   if (detailCache.has(key)) return detailCache.get(key);
   let res;
   switch (source) {
-    case 'mangadex': res = await detailDex(id); break;
+    case 'mangadex': res = await dex.detail(id); break;
     case 'mangapill': res = await detailPill(id); break;
     case 'weebcentral': res = await detailWC(id); break;
     case 'mangakatana': res = await detailKatana(id); break;
@@ -481,12 +385,12 @@ async function detail(source, id) {
   return res;
 }
 
-async function chapters(source, id) {
+async function chapters(source, id, lang = 'en') {
+  if (source === 'mangadex') return dex.chapters(id, lang);
   const key = `${source}:chapters:${id}`;
   if (chaptersCache.has(key)) return chaptersCache.get(key);
   let res;
   switch (source) {
-    case 'mangadex': res = await chaptersDex(id); break;
     case 'mangapill': res = await chaptersPill(id); break;
     case 'weebcentral': res = await chaptersWC(id); break;
     case 'mangakatana': res = await chaptersKatana(id); break;
@@ -502,7 +406,6 @@ async function pages(source, chapter) {
   if (pagesCache.has(key)) return pagesCache.get(key);
   let res;
   switch (source) {
-    case 'mangadex': res = await pagesDex(chapter); break;
     case 'mangapill': res = await pagesPill(chapter); break;
     case 'weebcentral': res = await pagesWC(chapter); break;
     case 'mangakatana': res = await pagesKatana(chapter); break;
@@ -513,81 +416,6 @@ async function pages(source, chapter) {
   return res;
 }
 
-async function chaptersAll(id, preferredSource, lang = 'en', fill = true) {
-  const activeSources = ['mangadex', 'mangapill', 'weebcentral', 'mangakatana', 'mangabuddy'];
-  const editions = [];
-  const errors = {};
-
-  await Promise.all(activeSources.map(async (s) => {
-    try {
-      const chs = await chapters(s, id).catch(() => null);
-      if (chs && chs.length) {
-        editions.push({ source: s, sourceName: SOURCES[s], reference: id, chapters: chs });
-      }
-    } catch (e) {
-      errors[s] = e.message;
-    }
-  }));
-
-  if (preferredSource) {
-    const idx = editions.findIndex(e => e.source === preferredSource);
-    if (idx > 0) {
-      const [fav] = editions.splice(idx, 1);
-      editions.unshift(fav);
-    }
-  }
-
-  const chosen = new Map();
-  for (const ed of editions) {
-    for (const c of ed.chapters) {
-      const key = canonKey(c);
-      if (!chosen.has(key)) {
-        chosen.set(key, {
-          ...c,
-          canon: key,
-          source: ed.source,
-          sourceName: ed.sourceName,
-          others: [],
-        });
-      } else {
-        const item = chosen.get(key);
-        if (!item.others.some(o => o.source === ed.source && o.id === c.id)) {
-          item.others.push({
-            source: ed.source,
-            sourceName: ed.sourceName,
-            id: c.id,
-            lang: c.lang || 'en',
-            pages: c.pages || 0,
-            by: c.by || '',
-          });
-        }
-      }
-    }
-  }
-
-  const combinedChapters = Array.from(chosen.values());
-  combinedChapters.sort((a, b) => (parseFloat(a.n) || 0) - (parseFloat(b.n) || 0));
-
-  return {
-    id,
-    langs: ['en', 'pt-br'],
-    lang: 'en',
-    recommended: editions[0]?.source || 'mangadex',
-    sources: editions.map(e => ({
-      id: e.source,
-      name: e.sourceName,
-      ref: e.reference,
-      langs: ['en'],
-      lang: 'en',
-      count: e.chapters.length,
-      preferred: e.source === preferredSource,
-    })),
-    chapters: combinedChapters,
-    official: [],
-    errors,
-  };
-}
-
 module.exports = {
   SOURCES,
   REFERERS,
@@ -596,7 +424,5 @@ module.exports = {
   detail,
   chapters,
   pages,
-  chaptersAll,
-  coverDex,
   unescapeHtml,
 };

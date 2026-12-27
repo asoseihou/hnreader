@@ -116,12 +116,4 @@ main p{max-width:72ch}main a{color:var(--redtext)}code{border:1px solid var(--so
   #bar{gap:6px;padding:6px 10px}#title{flex:1 1 60%;max-width:none;font-size:15px}#bar select{max-width:46vw}#bar select,#bar button,#foot button{min-height:42px}#foot{padding-bottom:calc(7px + env(safe-area-inset-bottom))}#foot button{min-width:52px}#pos{min-width:62px}
   #pop{inset:auto 0 0!important;width:100%;max-height:52vh;border-width:4px 0 0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 }
-.lockscreen{position:fixed;inset:0;z-index:99999;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
-.lock-box{background:var(--bg);border:2px solid var(--ink);border-radius:14px;padding:32px 24px;max-width:360px;width:100%;text-align:center;box-sizing:border-box;box-shadow:0 12px 36px rgba(0,0,0,0.3)}
-.lock-box h2{margin:0 0 8px;font-size:24px}
-.lock-box p{margin:0 0 20px;font-size:14px;color:var(--soft)}
-.lock-box input{width:100%;padding:12px 14px;margin-bottom:14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:inherit;font-size:16px;box-sizing:border-box;text-align:center}
-.lock-box button{width:100%;padding:12px 16px;background:var(--ink);color:var(--bg);border:0;border-radius:8px;font-weight:700;font-size:16px;cursor:pointer}
-.lock-box button:hover{background:var(--red);color:#fff}
-.lock-err{color:var(--redtext);font-size:13px;margin-top:10px;display:block;font-weight:600}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

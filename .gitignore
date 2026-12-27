@@ -5,3 +5,5 @@ biblioteca/
 fontes/
 src-tauri/target/
 src-tauri/gen/
+.vercel/
+.env*

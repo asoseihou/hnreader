@@ -72,7 +72,7 @@ async function wrappedPage(signal,[period='ano']){
     el('div',{},el('h2',{textContent:period==='mes'?'Páginas por dia':'Páginas por mês'}),
     el('ul',{className:'bars'},...w.bars.map(([d,v])=>{const bar=el('span');bar.style.height=v/max*85+'%';return el('li',{},n(v),bar,label(d))})),
     el('h2',{textContent:'Mais lidos'}),
-    el('div',{className:'grid'},...w.top.map(m=>{const local=m.key.startsWith('local:'),id=m.key.slice(local?6:4);return card(link(local?'local':'m',id),nameOf(m)||id,n(m.pages)+' páginas',coverOf(id,m.cover))})),
+    el('div',{className:'grid'},...w.top.map(m=>{const ext=extKey(m.key),local=m.key.startsWith('local:'),id=m.key.slice(local?6:4);return card(ext?link('ext',...ext):link(local?'local':'m',id),nameOf(m)||id,n(m.pages)+' páginas',ext?extCover(...ext):coverOf(id,m.cover))})),
     ...(!w.genres.length?[]:[el('h2',{textContent:'Gêneros'}),el('p',{textContent:w.genres.map(([g,v])=>`${g} (${n(v)} p.)`).join(' · ')})]))))
 }
 

@@ -198,6 +198,7 @@ fn get(path: &str, q: &Query, lan: bool) -> R<Reply> {
         "/" => return screen!("index.html", "text/html"),
         "/app.js" => return screen!("app.js", "text/javascript"),
         "/tools.js" => return screen!("tools.js", "text/javascript"),
+        "/web.js" => return screen!("web.js", "text/javascript"),
         "/app.css" => return screen!("app.css", "text/css"),
         "/entrar" => return Ok(Reply::go("/")),
         "/capa" => {
