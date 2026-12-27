@@ -204,5 +204,7 @@ if(account){
   }
   for(const p of ['library','words','ocr','backup','covers','celular'])WEB['GET /api/'+p]=async()=>{throw Error('Esta parte existe só no app do computador.')}
   // perfil e Social só existem no site
-  document.head.append(Object.assign(document.createElement('link'),{rel:'stylesheet',href:'/social.css'}),Object.assign(document.createElement('script'),{src:'/social.js',async:false}))
+  document.head.append(Object.assign(document.createElement('link'),{rel:'stylesheet',href:'/social.css'}))
+  // só depois de app.js, de quem social.js depende; antes, com social.js em cache, ele rodava primeiro e os botões sumiam
+  addEventListener('DOMContentLoaded',()=>document.head.append(Object.assign(document.createElement('script'),{src:'/social.js'})))
 }
