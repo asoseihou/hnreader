@@ -29,17 +29,12 @@ function checkAuthToken(){
   return !!localStorage.getItem('leitor_token')
 }
 function showLock(){
+  document.documentElement.classList.remove('unlocked')
   const s=$('lockscreen');if(!s)return
-  s.hidden=false
-  $('nav').hidden=true
-  $('view').hidden=true
-  $('reader').hidden=true
-  setTimeout(()=>$('lockpass')?.focus(),50)
+  $('lockpass')?.focus()
 }
 function hideLock(){
-  const s=$('lockscreen');if(s)s.hidden=true
-  $('nav').hidden=false
-  $('view').hidden=false
+  document.documentElement.classList.add('unlocked')
 }
 async function api(path,params,signal){
   const r=await fetch(path+(params?'?'+new URLSearchParams(params):''),{signal,headers:authHeaders()})

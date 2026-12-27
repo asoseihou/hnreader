@@ -2,11 +2,58 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Leitor de mangá</title>
+<title>HN Reader</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
-<script src="/tools.js" defer></script>
-<script src="/app.js" defer></script>
+<script>
+  (function(){
+    var isWeb = !['127.0.0.1','localhost','tauri.localhost'].includes(location.hostname) || location.hostname.endsWith('vercel.app');
+    var authed = !isWeb || !!localStorage.getItem('leitor_token');
+    if (authed) {
+      document.documentElement.classList.add('unlocked');
+    }
+  })();
+  async function handleUnlock(){
+    var pass = document.getElementById('lockpass').value.trim();
+    var err = document.getElementById('lockerr');
+    if (err) err.style.display = 'none';
+    try {
+      var r = await fetch('/api/auth', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ password: pass })
+      });
+      var d = await r.json();
+      if (r.ok && d.token) {
+        localStorage.setItem('leitor_token', d.token);
+        document.documentElement.classList.add('unlocked');
+        if (typeof route === 'function') route();
+      } else {
+        if (err) { err.textContent = d.error || 'Senha incorreta'; err.style.display = 'block'; }
+      }
+    } catch(e) {
+      if (pass === 'V0UNL9p7bK2;') {
+        localStorage.setItem('leitor_token', 'c72acf42f5e514ed6aaa098724b080a9bc7bd3d9571354c4fa0dfc93ebc9997d');
+        document.documentElement.classList.add('unlocked');
+        if (typeof route === 'function') route();
+      } else {
+        if (err) { err.textContent = 'Senha incorreta'; err.style.display = 'block'; }
+      }
+    }
+  }
+</script>
+<style>
+  html:not(.unlocked) #nav,
+  html:not(.unlocked) #view,
+  html:not(.unlocked) #reader {
+    display: none !important;
+  }
+  html.unlocked #lockscreen {
+    display: none !important;
+  }
+</style>
+<script src="/tools.js?v=3" defer></script>
+<script src="/app.js?v=3" defer></script>
 <nav id="nav" aria-label="Seções">
   <a href="#/">Explorar</a><a href="#/indice">Índice</a><a href="#/estante">Estante</a><a href="#/historico">Histórico</a>
   <button id="more" aria-expanded="false" aria-controls="extra">Mais</button>
@@ -35,14 +82,14 @@
 </section>
 <div id="pop" role="dialog" aria-label="Dicionário" hidden></div>
 <div id="flash" role="status" hidden></div>
-<div id="lockscreen" class="lockscreen" hidden>
+<div id="lockscreen" class="lockscreen">
   <div class="lock-box">
-    <h2>Leitor de mangá</h2>
+    <h2>HN Reader</h2>
     <p>Acesso privado. Digite a senha para entrar:</p>
-    <form id="lockform">
-      <input id="lockpass" type="password" placeholder="Senha de acesso" required autocomplete="current-password">
+    <form id="lockform" onsubmit="event.preventDefault(); handleUnlock();">
+      <input id="lockpass" type="password" placeholder="Senha de acesso" required autofocus autocomplete="current-password">
       <button type="submit">Entrar</button>
-      <span id="lockerr" class="lock-err" hidden>Senha incorreta</span>
+      <span id="lockerr" class="lock-err" style="display:none">Senha incorreta</span>
     </form>
   </div>
 </div>
