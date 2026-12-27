@@ -369,6 +369,7 @@ fn post(path: &str, d: &Value, lan: bool) -> R<Reply> {
             command("explorer.exe").arg(&dirs().lib).spawn()?;
         }
         "/api/news" if yes("clear") => news::clear()?,
+        "/api/news" if d.get("drop").is_some() => news::drop(&text(d, "drop", 500)?, &text(d, "chapter", 400)?)?,
         "/api/news" => {
             std::thread::spawn(news::check);
         }

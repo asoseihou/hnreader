@@ -122,7 +122,7 @@ async function dataPage(signal){
     el('p',{textContent:'Essas cópias ficam neste computador. Exporte de vez em quando para um pendrive ou outro lugar.'}),
     el('div',{className:'row'},el('a',{className:'go',href:'/backup',textContent:'Exportar'}),file,el('button',{textContent:'Restaurar de um arquivo',onclick:()=>file.click()})),
     el('h2',{textContent:'Capítulos novos'}),el('p',{textContent:'Os títulos em Lendo são verificados a cada 6 horas com o leitor aberto. A primeira verificação só memoriza o que já existe.'}),
-    el('button',{textContent:'Verificar agora',onclick:async()=>{try{await post('/api/news',{});flash('Verificando. As novidades aparecem em Avisos.')}catch(e){flash(e.message)}}}))
+    el('button',{textContent:'Verificar agora',onclick:async()=>{try{await post('/api/news',{});flash('Verificando. As novidades aparecem no sino.')}catch(e){flash(e.message)}}}))
 }
 
 // ---------- avisos ----------
@@ -161,25 +161,47 @@ async function releases(force,signal){
   const raw=await api('/api/releases',null,signal),v={at:Date.now(),empty:!raw.read.length,...recommend(raw,[prefs.lang,'pt-br','en'])}
   if(!v.empty)localStorage.setItem('leitor_lancamentos',JSON.stringify(v));return v
 }
-const alertIds=(news,r)=>[...news.rows.map(n=>n.key+' '+n.chapter),...['autor','editora','parecido'].flatMap(k=>(r?.[k]||[]).map(m=>m.id))]
-function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n}
+const KINDS={autor:'De autores que você leu',editora:'De editoras que você leu',parecido:'Parecidos com o que você lê'}
+// Lançamento apagado não volta; os capítulos são apagados no servidor.
+const dropped=()=>new Set(stored('leitor_apagados',[]))
+const drop=ids=>localStorage.setItem('leitor_apagados',JSON.stringify([...dropped(),...ids].slice(-1000)))
+const releaseRows=r=>{const gone=dropped();return Object.keys(KINDS).flatMap(kind=>(r?.[kind]||[]).filter(m=>!gone.has(m.id)).map(m=>({kind,...m})))}
+const alertIds=(news,r)=>[...news.rows.map(n=>n.key+' '+n.chapter),...releaseRows(r).map(m=>m.id)]
+function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n;$('bell').setAttribute('aria-label',n?`Avisos: ${n} não vistos`:'Avisos')}
 async function badge(){
   const news=await api('/api/news').catch(()=>({rows:[]}))
   // durante a leitura não disputa a rede com as páginas
   const r=$('reader').hidden?await releases().catch(()=>null):stored('leitor_lancamentos')
-  const seen=new Set(stored('leitor_avisos',[]));if(!location.hash.startsWith('#/avisos'))setBadge(alertIds(news,r).filter(i=>!seen.has(i)).length)
+  const seen=new Set(stored('leitor_avisos',[]));if(!$('alerts').open)setBadge(alertIds(news,r).filter(i=>!seen.has(i)).length)
 }
-async function alertsPage(signal){
-  const news=await api('/api/news',null,signal),box=el('div',{},el('p',{role:'status',textContent:'Procurando lançamentos…'}))
-  const check=el('button',{textContent:news.running?'Verificando…':'Verificar agora',disabled:news.running,onclick:async()=>{try{localStorage.removeItem('leitor_lancamentos');await post('/api/news',{});route()}catch(e){flash(e.message)}}})
-  show(signal,el('h1',{textContent:'Notificações'}),el('div',{className:'row'},check,news.error&&el('p',{textContent:'Parte dos títulos falhou: '+news.error})),
-    ...(news.rows.length?newsBox(news.rows):[el('h2',{textContent:'Capítulos novos'}),el('p',{textContent:'Nenhum por enquanto. Os títulos em Lendo são verificados a cada 6 horas com o leitor aberto.'})]),box)
-  if(news.running)poll=setTimeout(route,4000)
-  let r
-  try{r=await releases(false,signal)}catch(e){if(!signal.aborted)box.replaceChildren(el('h2',{textContent:'Lançamentos'}),el('p',{textContent:e.message}));return}
-  if(signal.aborted)return
-  const part=(k,t)=>r[k].length?[el('h2',{textContent:t}),el('div',{className:'grid'},...r[k].map(m=>card(link('ext','mangadex',m.id),nameOf(m),`${m.why} · ${new Date(m.created).toLocaleDateString('pt-BR')}`,extCover('mangadex',m.id))))]:[]
-  const parts=[...part('autor','De autores que você leu'),...part('editora','De editoras que você leu'),...part('parecido','Parecidos com o que você lê')]
-  box.replaceChildren(...(parts.length?parts:[el('h2',{textContent:'Lançamentos'}),el('p',{textContent:r.empty?'Leia ou marque títulos na estante para receber recomendações.':'Nenhum lançamento combina com o que você leu.'})]))
+let drawing=0,changed=false
+async function drawAlerts(){
+  const turn=++drawing,body=$('alerts-body'),stale=()=>turn!==drawing||!$('alerts').open
+  const act=(textContent,run,disabled=false)=>el('button',{textContent,disabled,onclick:async()=>{try{await run();changed=true;drawAlerts()}catch(e){body.prepend(el('p',{role:'alert',textContent:e.message}))}}})
+  const item=(href,img,title,sub,run)=>{
+    const x=act('✕',run);x.setAttribute('aria-label','Apagar: '+title)
+    return el('li',{},el('a',{href},el('span',{className:'cover'},img?picture(img):'Sem capa'),el('span',{},el('strong',{textContent:title}),el('small',{textContent:sub}))),x)
+  }
+  let news,r=null,error
+  try{news=await api('/api/news')}catch(e){if(!stale())body.replaceChildren(el('p',{textContent:e.message}));return}
+  const draw=waiting=>{
+    if(stale())return
+    const rows=releaseRows(r),part=(title,list)=>list.length?[el('h3',{textContent:title}),el('ul',{},...list)]:[]
+    const parts=[...part('Capítulos novos',news.rows.map(n=>{const t=nameOf(n)||'Fora do catálogo';return item(link('ler',n.source,n.key.slice(4),n.lang,n.chapter),coverOf(n.key.slice(4),n.cover),t,`${n.label} · ${langName(n.lang)}`,()=>post('/api/news',{drop:n.key,chapter:n.chapter}))})),
+      ...Object.entries(KINDS).flatMap(([k,t])=>part(t,rows.filter(m=>m.kind===k).map(m=>item(link('ext','mangadex',m.id),extCover('mangadex',m.id),nameOf(m),`${m.why} · ${new Date(m.created).toLocaleDateString('pt-BR')}`,()=>drop([m.id])))))]
+    const top=body.parentElement.scrollTop
+    body.replaceChildren(...[el('div',{className:'row'},act(news.running?'Verificando…':'Verificar agora',()=>{localStorage.removeItem('leitor_lancamentos');return post('/api/news',{})},!!news.running),
+        parts.length?act('Limpar tudo',async()=>{await post('/api/news',{clear:true});drop(rows.map(m=>m.id))}):null),
+      ...parts,waiting&&el('p',{role:'status',textContent:'Procurando lançamentos…'}),
+      !waiting&&!parts.length&&el('p',{textContent:r?.empty?'Marque títulos na estante para receber avisos e recomendações.':'Nenhuma notificação.'}),
+      error&&el('p',{textContent:'Não deu para buscar lançamentos: '+error}),news.error&&el('p',{textContent:'Parte dos títulos falhou: '+news.error})].filter(Boolean))
+    body.parentElement.scrollTop=top
+  }
+  const old=stored('leitor_lancamentos');if(old)r=old
+  draw(!old)
+  try{r=await releases()}catch(e){error=e.message}
+  draw(false)
+  if(stale())return
   localStorage.setItem('leitor_avisos',JSON.stringify(alertIds(news,r)));setBadge(0)
+  if(news.running)setTimeout(()=>{if(!stale())drawAlerts()},3000)
 }

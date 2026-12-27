@@ -78,6 +78,10 @@ pub fn status() -> R<Value> {
     let (running, error) = STATE.lock().unwrap().clone();
     Ok(json!({"running": running, "error": error, "rows": catalog::with_titles(unread()?, |r| mal(str(r, "key")))?}))
 }
+pub fn drop(key: &str, chapter: &str) -> R<()> {
+    store::connect()?.execute("DELETE FROM news WHERE key=? AND chapter=?", [key, chapter])?;
+    Ok(())
+}
 pub fn clear() -> R<()> {
     store::connect()?.execute("DELETE FROM news", [])?;
     Ok(())
@@ -122,6 +126,11 @@ fn novidade_so_depois_da_primeira_vez() {
     assert!(news().is_empty());
     check_with(|_, _| Ok(("en".into(), vec![json!({"id": "uuid-4", "n": "4"}).as_object().unwrap().clone()])));
     assert_eq!(news(), ["uuid-4"]);
+    drop("mal:2", "uuid-4").unwrap();
+    check_with(|_, _| Ok(("en".into(), vec![json!({"id": "uuid-4", "n": "4"}).as_object().unwrap().clone()])));
+    assert!(news().is_empty(), "apagado não volta");
+    check_with(|_, _| Ok(("en".into(), vec![json!({"id": "uuid-4b", "n": "4"}).as_object().unwrap().clone()])));
+    assert_eq!(news(), ["uuid-4b"]);
     store::save_progress(&json!({"key": "mal:2", "chapter": "uuid-4", "canon": "n:4", "label": "", "lang": "en", "source": "mangadex", "first": 0, "page": 0, "pages": 9})).unwrap();
     assert!(news().is_empty());
     check_with(|_, _| source("fora do ar"));

@@ -39,7 +39,7 @@ async function post(path,body,keepalive=false){
 // Cada navegação cancela os pedidos da anterior: resposta atrasada nunca pinta a tela nova.
 let nav=new AbortController(),poll
 const link=(...p)=>'#/'+p.map(encodeURIComponent).join('/')
-const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,ext:extDetail,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,avisos:alertsPage,wrapped:wrappedPage,ler:readOnline,'ler-ext':readExt,local:readLocal}
+const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,ext:extDetail,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,'ler-ext':readExt,local:readLocal}
 async function route(){
   leave();nav.abort();nav=new AbortController();clearTimeout(poll)
   const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
@@ -627,4 +627,10 @@ $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
 addEventListener('hashchange',route)
 route()
+$('bell').onclick=()=>{$('alerts').showModal();drawAlerts()}
+$('alerts-close').onclick=()=>$('alerts').close()
+// clicar fora fecha; abrir um item troca de tela e fecha
+$('alerts').onclick=e=>{if(e.target===$('alerts')&&e.offsetX< -4||e.target.closest('a'))$('alerts').close()}
+// o que foi apagado também some da página inicial
+$('alerts').onclose=()=>{if(changed&&['','#/'].includes(location.hash))route();changed=false}
 setTimeout(badge,2500)

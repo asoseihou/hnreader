@@ -54,7 +54,7 @@ if(/(?:^|; )leitor_web=1/.test(document.cookie)){
       const d=read(),rows=Object.entries(d.news).flatMap(([key,l])=>l.filter(n=>!d.seen[key]?.[n.canon]&&!(n.canon in (d.done[key]||{}))).map(n=>({key,...n}))).sort((a,b)=>b.found-a.found).slice(0,60)
       return {running:!!checking,error:checkError,rows:await titles(rows,r=>malId(r.key),signal)}
     },
-    'POST /api/news':async({clear})=>{if(clear){const d=read();d.news={};save(d)}else checkNews()},
+    'POST /api/news':async({clear,drop,chapter})=>{if(drop){const d=read();d.news[drop]=(d.news[drop]||[]).filter(n=>n.chapter!==chapter);save(d)}else if(clear){const d=read();d.news={};save(d)}else checkNews()},
     'GET /api/releases':async(_,signal)=>{
       const d=read(),past=history(d),known=[...Object.keys(d.list),...past.map(p=>malId(p.key)).filter(Boolean)]
       const ids=[...new Set([...past.map(p=>malId(p.key)).filter(Boolean).map(String),...Object.keys(d.list).filter(i=>d.list[i].list!=='quero')])].filter(i=>d.list[i]?.list!=='largado').slice(0,40)

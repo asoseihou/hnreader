@@ -6,7 +6,7 @@ Catálogo, leitura e estudo de japonês num app de Windows feito em Rust com Tau
 - **Ler online:** MangaDex pela API pública, com crédito aos grupos e respeito aos limites. Capítulos oficiais abrem no site da editora.
 - **Achar por imagem:** capa (hash, 5.000 títulos mais populares) ou título em japonês (OCR). Tudo local.
 - **Match e Wrapped:** recomendações por escolhas e retrospectiva da leitura.
-- **Avisos:** capítulos novos dos títulos em Lendo e lançamentos recomendados por autor, editora ou estilo do que você leu.
+- **Notificações:** capítulos novos dos títulos em Lendo e lançamentos recomendados por autor, editora ou estilo do que você leu.
 - **Meta diária e Palavras:** páginas por dia e caderno de vocabulário.
 - **Backup:** cópia diária, exportar e restaurar.
 - **Ler no celular:** o mesmo leitor no navegador do celular, pelo Wi-Fi de casa. Desligado por padrão; entra por QR code.
