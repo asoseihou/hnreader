@@ -6,7 +6,7 @@ Este documento detalha o funcionamento, arquitetura e estado dos extratores de m
 
 ## 1. Arquitetura Geral
 
-O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem, backup e aviso de capítulo novo existem só no PC:
+O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem e backup existem só no PC. As notificações (capítulos novos e lançamentos recomendados) existem nas duas:
 
 1. **Desktop (Tauri + Rust)**:
    - Backend nativo em `src-tauri/src/sources.rs`.
@@ -18,7 +18,7 @@ O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem
    - `middleware.js` roda antes de tudo e barra quem não entrou, inclusive nos arquivos.
    - Uma única função em `api/index.js`; os módulos com prefixo `_` não viram rotas.
    - Catálogo do MyAnimeList em `api/_catalogo.json.gz`, gerado por `ferramentas/catalogo_web.py`.
-   - Histórico, progresso, estante e meta ficam no navegador de cada pessoa (`static/web.js`).
+   - Histórico, progresso, estante, meta e notificações ficam no navegador de cada pessoa (`static/web.js`).
 
 ---
 
