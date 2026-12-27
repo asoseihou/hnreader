@@ -32,60 +32,117 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   const load=async()=>{me=await call('/api/me');paint()}
   mine.append(svg('gato'));load().catch(()=>{})
 
+  const bubble=n=>{const b=el('b',{className:'bn',textContent:n>9?'9+':n});b.setAttribute('aria-label',n>9?'mais de 9 mensagens novas':n===1?'1 mensagem nova':n+' mensagens novas');return b}
+  const balloon=()=>{const n=el('span',{className:'ic'});n.style.background='#111';n.innerHTML='<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 4h18v12h-9l-5 5v-5H3z"/></svg>';return n}
   // A lista só é pedida quando alguém abre o painel: consultar em laço manteria o banco acordado.
   function toggle(open){panel.hidden=!open;social.setAttribute('aria-expanded',open);if(open)drawSocial()}
   async function drawSocial(){
     const head=el('header',{},el('h2',{textContent:'Social'}),close(()=>{toggle(false);social.focus()}))
     panel.replaceChildren(head,el('p',{textContent:'Carregando…'}))
     try{
-      const all=await call('/api/social'),row=u=>el('div',{className:'pw'},el('button',{className:'p',onclick:()=>person(u.id)},avatar(u),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'}))),u.eu?null:el('button',{className:'say',textContent:u.novas?`Conversar (${u.novas})`:'Conversar',onclick:()=>talk(u)}))
-      window.newMessages(all.reduce((n,u)=>n+u.novas,0))
+      const [all,geral]=await Promise.all([call('/api/social'),call('/api/geral?resumo=1')]),dot=u=>u.novas?u.badge=bubble(u.novas):null,row=u=>el('div',{className:'pw'},el('button',{className:'p',onclick:()=>person(u.id)},el('span',{className:'av'},face(u),dot(u)),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'}))),u.eu?null:el('button',{className:'say',textContent:'Conversar',onclick:()=>talk(u)}))
+      window.newMessages(all.reduce((n,u)=>n+u.novas,geral.novas));geral.geral=true
       const others=all.filter(u=>!u.eu),part=(t,l)=>l.length?[el('h3',{textContent:t}),...l.map(row)]:[],self=all.find(u=>u.eu)
-      panel.replaceChildren(head,...part('Online agora',others.filter(online)),...part('Vistos antes',others.filter(u=>!online(u))),
+      const room=el('button',{className:'geral',onclick:()=>talk(geral)},el('span',{className:'av'},balloon(),dot(geral)),el('span',{},el('strong',{textContent:geral.nome}),el('small',{textContent:geral.ultima||'Ninguém escreveu ainda'})))
+      panel.replaceChildren(head,room,...part('Online agora',others.filter(online)),...part('Vistos antes',others.filter(u=>!online(u))),
         ...(others.length?[]:[el('p',{className:'dim',textContent:'Ninguém mais por aqui ainda.'})]),
         el('h3',{textContent:'Você'}),self?row(self):el('p',{className:'dim',textContent:'Seu perfil está escondido.'}))
     }catch(e){panel.replaceChildren(head,el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:drawSocial}))}
   }
   social.onclick=()=>toggle(panel.hidden)
   let unread=0
-  window.newMessages=n=>{unread=n;social.textContent=n?`Social (${n})`:'Social';social.classList.toggle('new',!!n);social.setAttribute('aria-label',n?`Social: ${n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
+  window.newMessages=n=>{unread=n;social.replaceChildren('Social',...(n?[bubble(n)]:[]));social.setAttribute('aria-label',n?`Social: ${n>9?'mais de 9':n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
 
   // ---------- conversa ----------
-  // Consulta só com a conversa aberta e a aba visível: a cada 10 s, a cada 30 s depois de 1 min parada, e para em 10 min.
+  // Uma janela para as duas: com uma pessoa (some em 6 horas) ou o chat geral (permanente, u.geral).
+  // Consulta só com a janela aberta e a aba visível: a cada 10 s (geral, 15 s), a cada 30 s depois de 1 min parada, e para em 10 min.
   // Digitar, tocar na conversa ou voltar à aba retoma na hora.
   let wake=()=>{}
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()})
   function talk(u){
-    const ticket=opened=Symbol(),had=new Set();let last=0,moved=Date.now(),timer,busy=false
-    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:'Mensagem',autocomplete:'off'}),go=el('button',{className:'go',textContent:'Enviar'})
-    log.setAttribute('role','log');log.setAttribute('aria-label','Conversa com '+u.nome);input.setAttribute('aria-label','Mensagem para '+u.nome);err.setAttribute('role','alert')
-    const add=list=>{
-      const low=log.scrollHeight-log.scrollTop-log.clientHeight<60
-      for(const m of list)if(!had.has(m.id)){
-        had.add(m.id);last=Math.max(last,m.id);moved=Date.now()
-        const n=el('p',{className:m.minha?'mine':''},el('span',{textContent:m.texto}),el('small',{textContent:new Date(m.quando*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}));n.dataset.id=m.id
-        log.insertBefore(n,[...log.children].find(x=>+x.dataset.id>m.id)||null)
+    const ticket=opened=Symbol(),all=u.geral,path=all?'/api/geral':'/api/chat',title=u.nome,label=all?'Mensagem para todos':'Mensagem para '+u.nome
+    let msgs=[],last=0,moved=Date.now(),timer,busy=false,older=false,line=false
+    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:label,autocomplete:'off'}),go=el('button',{className:'go',textContent:'Enviar'})
+    log.setAttribute('role','log');log.setAttribute('aria-label',title);input.setAttribute('aria-label',label);err.setAttribute('role','alert')
+    const day=m=>new Date(m.quando*1000).toDateString()
+    const dayName=m=>{const d=new Date(m.quando*1000),n=new Date(),y=new Date();y.setDate(n.getDate()-1);return d.toDateString()===n.toDateString()?'Hoje':d.toDateString()===y.toDateString()?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()!==n.getFullYear()&&{year:'numeric'})})}
+    // a mensagem e o que vem antes dela: dia, "novas mensagens" e o nome de quem começou a falar
+    const nodes=(m,prev)=>{
+      const out=[],text=[m.texto,el('small',{textContent:new Date(m.quando*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})})]
+      let first=!prev||prev.nome_antes||prev.de!==m.de||prev.minha!==m.minha
+      if(!prev||day(prev)!==day(m)){out.push(el('div',{className:'day',textContent:dayName(m)}));first=true}
+      if(m.nome_antes){out.push(el('div',{className:'sys'},el('b',{textContent:m.nome}),' mudou o nome de ',el('b',{textContent:m.nome_antes}),' para ',el('b',{textContent:m.texto})));return out}
+      if(all&&u.novas0&&u.lida&&!line&&!m.minha&&m.id>u.lida){line=true;first=true;out.push(el('div',{className:'novas',textContent:'Novas mensagens'}))}
+      const n=el('div',{className:'m'+(m.minha?' mine':all?'':' one')+(first?' first':'')})
+      if(all&&!m.minha&&first){const a=el('button',{className:'av',onclick:()=>person(m.de)},face({id:m.de,icone:m.icone,foto_v:m.foto_v}));a.setAttribute('aria-label','Perfil de '+m.nome);n.append(a,el('span',{className:'who',textContent:m.nome}))}
+      const t=el(all&&m.minha?'button':'div',{className:'t'},...text)
+      if(all&&m.minha)t.onclick=()=>{
+        const had=n.querySelector('.del');if(had)return had.remove()
+        const b=el('button',{className:'del',textContent:'Apagar mensagem',onclick:async()=>{b.disabled=true;err.textContent='';try{await send(path,{apagar:m.id});msgs=msgs.filter(x=>x!==m);paint()}catch(e){err.textContent=e.message;b.disabled=false}}});n.append(b)
       }
-      if(low)log.scrollTop=log.scrollHeight
+      n.append(t);return [...out,n]
+    }
+    const paint=()=>{
+      line=false
+      log.replaceChildren(...(older?[el('button',{className:'old',textContent:'Ver mensagens anteriores',onclick:past})]:[]),...msgs.flatMap((m,i)=>nodes(m,msgs[i-1])),...(msgs.length?[]:[el('p',{className:'empty',textContent:'Ninguém escreveu ainda. Mande a primeira mensagem.'})]))
+    }
+    async function past(e){
+      e.target.disabled=true
+      try{const list=await call(path+'?antes='+msgs[0].id);if(!live())return;const h=log.scrollHeight-log.scrollTop;older=list.length===50;msgs=[...list,...msgs];paint();log.scrollTop=log.scrollHeight-h}catch(x){err.textContent=x.message;e.target.disabled=false}
+    }
+    const add=list=>{
+      const have=new Set(msgs.map(m=>m.id)),fresh=list.filter(m=>!have.has(m.id)),low=log.scrollHeight-log.scrollTop-log.clientHeight<60
+      if(!fresh.length){if(!msgs.length)paint();return}
+      const prev=msgs.at(-1);moved=Date.now();msgs=[...msgs,...fresh].sort((a,b)=>a.id-b.id);last=msgs.at(-1).id
+      const renamed=fresh.filter(m=>m.nome_antes).at(-1);if(renamed){u.nome=renamed.texto;if(!top.querySelector('form'))name()}
+      // só acrescenta: refazer a lista faria o leitor de tela repetir tudo
+      if(prev&&fresh.every(m=>m.id>prev.id))fresh.forEach((m,i)=>log.append(...nodes(m,fresh[i-1]||prev)));else paint()
+      if(low||!prev)log.scrollTop=log.scrollHeight
     }
     const live=()=>opened===ticket&&box.open
     const poll=async()=>{
       clearTimeout(timer);timer=0;if(busy||!live())return
       busy=true
-      if(document.visibilityState==='visible')try{const list=await call(`/api/chat?u=${u.id}&desde=${last}`);if(!live())return;add(list);if(u.novas){window.newMessages(Math.max(0,unread-u.novas));u.novas=0}if(err.dataset.net){err.textContent='';delete err.dataset.net}}catch(e){err.textContent=e.message;err.dataset.net=1}
+      if(document.visibilityState==='visible')try{
+        const start=!last,list=await call(all?`${path}?desde=${last}`:`${path}?u=${u.id}&desde=${last}`);if(!live())return
+        if(all&&start)older=list.length===50
+        add(list)
+        if(u.novas){window.newMessages(Math.max(0,unread-u.novas));u.novas=0;u.badge?.remove()}
+        if(err.dataset.net){err.textContent='';delete err.dataset.net}
+      }catch(e){err.textContent=e.message;err.dataset.net=1}
       busy=false;const still=Date.now()-moved
-      if(document.visibilityState==='visible'&&still<600e3)timer=setTimeout(poll,still>60e3?30e3:10e3)
+      if(document.visibilityState==='visible'&&still<600e3)timer=setTimeout(poll,still>60e3?30e3:all?15e3:10e3)
     }
     wake=()=>{if(!live())return;const still=Date.now()-moved;moved=Date.now();if(!timer||still>60e3)poll()}
     input.oninput=log.onpointerdown=log.onkeydown=()=>wake()
     const form=el('form',{onsubmit:async e=>{
       e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
       go.disabled=true;err.textContent=''
-      try{add([await send('/api/chat',{para:u.id,texto})]);input.value='';log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
+      try{add([await send(path,all?{texto}:{para:u.id,texto})]);input.value='';log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
       go.disabled=false;input.focus()
     }},input,go)
-    box.setAttribute('aria-label','Conversa com '+u.nome)
-    box.replaceChildren(el('header',{},el('h2',{textContent:u.nome}),close(()=>box.close())),log,err,form)
+    // o nome do chat geral: qualquer pessoa muda, e a troca aparece na conversa
+    const top=el('header'),shut=close(()=>box.close())
+    function name(){
+      const h=el('h2',{textContent:u.nome});if(!all)return top.replaceChildren(h,shut)
+      const pen=el('button',{className:'pen',title:'Mudar o nome do chat',onclick:edit});pen.setAttribute('aria-label','Mudar o nome do chat')
+      pen.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M3 17.200V21h3.800L18 9.800 14.200 6zM20.700 7a1 1 0 0 0 0-1.400l-2.300-2.300a1 1 0 0 0-1.400 0l-1.700 1.700 3.700 3.700z"/></svg>'
+      top.replaceChildren(el('div',{className:'nm'},h,pen),shut);log.setAttribute('aria-label',u.nome);box.setAttribute('aria-label',u.nome)
+    }
+    function edit(){
+      const field=el('input',{value:u.nome,maxLength:30,autocomplete:'off'}),save=el('button',{className:'go',textContent:'Salvar'}),back=()=>{name();top.querySelector('.pen').focus()}
+      field.setAttribute('aria-label','Nome do chat')
+      field.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();back()}}
+      top.replaceChildren(el('form',{onsubmit:async e=>{
+        e.preventDefault();const nome=field.value.trim();if(!nome||nome===u.nome)return back()
+        save.disabled=true;err.textContent=''
+        try{const m=await send(path,{nome});u.nome=m.texto;back();add([m]);log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message;save.disabled=false}
+      }},field,save),shut);field.select()
+    }
+    name()
+    u.novas0=u.novas
+    box.className='chat';box.setAttribute('aria-label',all?title:'Conversa com '+u.nome)
+    box.replaceChildren(top,log,err,form)
     if(!box.open)box.showModal()
     input.focus();poll()
   }
@@ -104,17 +161,38 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   async function person(id){
     const own=id===me?.id,ticket=opened=Symbol()
     const top=t=>el('header',{},el('h2',{textContent:t}),close(()=>box.close()))
-    box.setAttribute('aria-label',own?'Meu perfil':'Perfil')
+    box.className='';box.setAttribute('aria-label',own?'Meu perfil':'Perfil')
     if(!box.open){box.replaceChildren(top(own?'Meu perfil':'Perfil'),el('p',{textContent:'Carregando…'}));box.showModal()}
     try{
-      if(own)await WEB.sync().catch(()=>{})
+      if(own)await Promise.all([WEB.sync().catch(()=>{}),load()])
       const u=await call('/api/perfil?u='+id);if(opened!==ticket)return
       const mineKeys=WEB.mine(),both=own?[]:u.lidos.filter(r=>mineKeys.has(r.key)),rest=own?u.lidos:u.lidos.filter(r=>!mineKeys.has(r.key))
       box.replaceChildren(top(own?'Meu perfil':'Perfil'),
         el('div',{className:'top'},avatar(own?me:u),el('div',{},el('strong',{textContent:u.nome}),el('p',{className:'dim',textContent:[`${u.lidos.length} ${u.lidos.length===1?'mangá lido':'mangás lidos'}`,ago(u.visto)].filter(Boolean).join(' · ')}))),
         ...(own?settings():[el('div',{className:'row'},el('button',{textContent:'Conversar',onclick:()=>talk(u)}))]),...shelfOf(`Em comum com você · ${both.length}`,both),...shelfOf(own?'Histórico':both.length?'Também leu':'Mangás lidos',rest,!own),
-        ...(own?[el('div',{className:'row'},el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
+        ...(own?[el('div',{className:'row'},me.admin?el('button',{textContent:'Administrar contas',onclick:accounts}):null,el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
     }catch(e){if(opened===ticket)box.replaceChildren(top('Perfil'),el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:()=>person(id)}))}
+  }
+  // Só aparece para quem administra; o servidor confere de novo.
+  async function accounts(){
+    const ticket=opened=Symbol(),top=el('header',{},el('h2',{textContent:'Administrar contas'}),close(()=>box.close())),err=el('p',{className:'err'}),back=el('button',{textContent:'Voltar ao perfil',onclick:()=>person(me.id)})
+    err.setAttribute('role','alert');box.className='';box.setAttribute('aria-label','Administrar contas');box.replaceChildren(top,el('p',{textContent:'Carregando…'}))
+    try{
+      const all=await call('/api/admin');if(opened!==ticket)return
+      const row=u=>{
+        const n=el('div',{className:'adm'},el('span',{className:'av'},face(u)),el('span',{},el('strong',{textContent:u.nome+(u.id===me.id?' (você)':u.admin?' (administra)':'')}),el('small',{textContent:`${ago(u.visto)} · ${u.lidos} ${u.lidos===1?'mangá':'mangás'} · desde ${new Date(u.criado*1000).toLocaleDateString('pt-BR')}`})))
+        if(!u.admin){
+          const b=el('button',{textContent:'Remover',onclick:async()=>{
+            if(!confirm(`Remover a conta de ${u.nome}? Somem o perfil, o histórico, a estante e as mensagens dessa pessoa. Não dá para desfazer.`))return
+            b.disabled=true;err.textContent=''
+            try{await send('/api/admin',{id:u.id,nome:u.nome});n.remove();total.textContent=count(--left);flash('Conta removida: '+u.nome)}catch(e){err.textContent=e.message;b.disabled=false}
+          }});b.setAttribute('aria-label','Remover a conta de '+u.nome);n.append(b)
+        }
+        return n
+      }
+      let left=all.length;const count=n=>n===1?'1 conta':n+' contas',total=el('p',{className:'dim',textContent:count(left)})
+      box.replaceChildren(top,total,err,...all.map(row),el('div',{className:'row'},back))
+    }catch(e){if(opened===ticket)box.replaceChildren(top,el('p',{textContent:e.message}),back)}
   }
   function settings(){
     const err=el('p',{className:'err'}),gallery=el('div',{className:'gal'}),shot=el('div',{className:'row'});err.setAttribute('role','alert')
