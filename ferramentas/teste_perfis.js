@@ -172,6 +172,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await pg.exec('truncate usuarios, leituras, uso restart identity cascade'); await restore(copy);
   assert.deepEqual(await dump(), copy); assert.equal((await me(ana)).nome, 'Ana'); assert.equal((await create('Nova')).status, 303);
 
+  // administrar: só quem está em admins; remover leva tudo junto e corta o acesso
+  const adm = async (c, b) => b ? send('/api/admin', c, b) : get('/api/admin', c), leo = jar(await create('Leo')), leoId = +/leitor_web=(\d+)/.exec(leo)[1];
+  await send('/api/geral', leo, { texto: 'vou sair' }); await send('/api/chat', leo, { para: +id, texto: 'tchau' }); await send('/api/sync', leo, { since: 0, rows: [['mal:2', 0, { p: { updated: 5 } }]] });
+  assert.equal((await adm(ana)).status, 403); assert.equal((await adm(ana, { id: leoId, nome: 'Leo' })).status, 403); assert.equal((await me(ana)).admin, false);
+  await pg.query("insert into admins select id from usuarios where nome = 'Ana'"); assert.equal((await me(ana)).admin, true);
+  assert.ok((await (await adm(ana)).json()).some(u => u.nome === 'Leo' && u.lidos === 1)); assert.equal((await adm(leo)).status, 403);
+  assert.equal((await adm(ana, { id: leoId, nome: 'Beto' })).status, 409); assert.equal((await adm(ana, { id: +id, nome: 'Ana' })).status, 409); assert.equal((await adm(ana, { id: 'x', nome: 'Leo' })).status, 400);
+  assert.equal((await adm(ana, { id: leoId, nome: 'Leo' })).status, 200);
+  for (const t of ["geral where texto = 'vou sair'", "mensagens where texto = 'tchau'", `leituras where usuario = ${leoId}`]) assert.equal((await pg.query('select 1 from ' + t)).rows.length, 0, t);
+  for (const p of ['/api/me', '/api/sources', '/api/social']) { const r = await get(p, leo); assert.equal(r.status, 401, p); assert.ok(r.headers.getSetCookie().every(c => c.includes('Max-Age=0'))); }
+  assert.equal((await create('Leo')).status, 303);
+
   // sair
   const out = await send('/api/sair', ana, {}); assert.ok(out.headers.getSetCookie().every(c => c.includes('Max-Age=0')));
   server.close(); await pg.close(); console.log('perfis: ok'); process.exit(0);

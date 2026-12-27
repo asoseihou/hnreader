@@ -164,14 +164,35 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     box.className='';box.setAttribute('aria-label',own?'Meu perfil':'Perfil')
     if(!box.open){box.replaceChildren(top(own?'Meu perfil':'Perfil'),el('p',{textContent:'Carregando…'}));box.showModal()}
     try{
-      if(own)await WEB.sync().catch(()=>{})
+      if(own)await Promise.all([WEB.sync().catch(()=>{}),load()])
       const u=await call('/api/perfil?u='+id);if(opened!==ticket)return
       const mineKeys=WEB.mine(),both=own?[]:u.lidos.filter(r=>mineKeys.has(r.key)),rest=own?u.lidos:u.lidos.filter(r=>!mineKeys.has(r.key))
       box.replaceChildren(top(own?'Meu perfil':'Perfil'),
         el('div',{className:'top'},avatar(own?me:u),el('div',{},el('strong',{textContent:u.nome}),el('p',{className:'dim',textContent:[`${u.lidos.length} ${u.lidos.length===1?'mangá lido':'mangás lidos'}`,ago(u.visto)].filter(Boolean).join(' · ')}))),
         ...(own?settings():[el('div',{className:'row'},el('button',{textContent:'Conversar',onclick:()=>talk(u)}))]),...shelfOf(`Em comum com você · ${both.length}`,both),...shelfOf(own?'Histórico':both.length?'Também leu':'Mangás lidos',rest,!own),
-        ...(own?[el('div',{className:'row'},el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
+        ...(own?[el('div',{className:'row'},me.admin?el('button',{textContent:'Administrar contas',onclick:accounts}):null,el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
     }catch(e){if(opened===ticket)box.replaceChildren(top('Perfil'),el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:()=>person(id)}))}
+  }
+  // Só aparece para quem administra; o servidor confere de novo.
+  async function accounts(){
+    const ticket=opened=Symbol(),top=el('header',{},el('h2',{textContent:'Administrar contas'}),close(()=>box.close())),err=el('p',{className:'err'}),back=el('button',{textContent:'Voltar ao perfil',onclick:()=>person(me.id)})
+    err.setAttribute('role','alert');box.className='';box.setAttribute('aria-label','Administrar contas');box.replaceChildren(top,el('p',{textContent:'Carregando…'}))
+    try{
+      const all=await call('/api/admin');if(opened!==ticket)return
+      const row=u=>{
+        const n=el('div',{className:'adm'},el('span',{className:'av'},face(u)),el('span',{},el('strong',{textContent:u.nome+(u.id===me.id?' (você)':u.admin?' (administra)':'')}),el('small',{textContent:`${ago(u.visto)} · ${u.lidos} ${u.lidos===1?'mangá':'mangás'} · desde ${new Date(u.criado*1000).toLocaleDateString('pt-BR')}`})))
+        if(!u.admin){
+          const b=el('button',{textContent:'Remover',onclick:async()=>{
+            if(!confirm(`Remover a conta de ${u.nome}? Somem o perfil, o histórico, a estante e as mensagens dessa pessoa. Não dá para desfazer.`))return
+            b.disabled=true;err.textContent=''
+            try{await send('/api/admin',{id:u.id,nome:u.nome});n.remove();total.textContent=count(--left);flash('Conta removida: '+u.nome)}catch(e){err.textContent=e.message;b.disabled=false}
+          }});b.setAttribute('aria-label','Remover a conta de '+u.nome);n.append(b)
+        }
+        return n
+      }
+      let left=all.length;const count=n=>n===1?'1 conta':n+' contas',total=el('p',{className:'dim',textContent:count(left)})
+      box.replaceChildren(top,total,err,...all.map(row),el('div',{className:'row'},back))
+    }catch(e){if(opened===ticket)box.replaceChildren(top,el('p',{textContent:e.message}),back)}
   }
   function settings(){
     const err=el('p',{className:'err'}),gallery=el('div',{className:'gal'}),shot=el('div',{className:'row'});err.setAttribute('role','alert')

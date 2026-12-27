@@ -115,13 +115,35 @@ async function photo(me, body) {
 }
 
 const self = async me => {
-  const [u] = await db.query('select id, nome, icone, foto_v, aparece, mostra_online from usuarios where id = $1', [me]);
+  const [u] = await db.query('select id, nome, icone, foto_v, aparece, mostra_online, exists(select 1 from admins where usuario = id) as admin from usuarios where id = $1', [me]);
   if (!u) throw db.fail('Esta conta não existe mais.', 401);
   return u;
 };
 
 const summary = async me => (await db.query(`select ${UNREAD} as novas, coalesce((select ate from geral_lida where usuario = $1::int), 0) as lida, ${NAME} as nome,
   (select u.nome || ': ' || left(g.texto, 80) from geral g join usuarios u on u.id = g.de where g.nome_antes is null order by g.id desc limit 1) as ultima`, [me]))[0];
+
+// O login é um cookie assinado que vale 30 dias; isto corta quem foi removido. Guarda a resposta por 5 minutos para não consultar o banco a cada página.
+const alive = new Map();
+async function exists(me) {
+  if (alive.get(me) > Date.now()) return true;
+  let row;
+  try { [row] = await db.query('select 1 from usuarios where id = $1', [me]); } catch { return true; } // banco fora do ar não derruba a leitura
+  if (row) alive.set(me, Date.now() + 300e3);
+  return !!row;
+}
+async function admin(me) {
+  if (!(await self(me)).admin) throw db.fail('Só para quem administra.', 403);
+}
+async function remove(me, body) {
+  await admin(me);
+  if (!int(body?.id) || typeof body.nome !== 'string') throw db.fail('Conta inválida.', 400);
+  // nome e número precisam bater; quem administra não some por aqui
+  const [u] = await db.query('delete from usuarios where id = $1 and nome = $2 and not exists(select 1 from admins where usuario = $1) returning nome', [body.id, body.nome]);
+  if (!u) throw db.fail('Não removida: a conta não existe mais ou é de administrador.', 409);
+  alive.delete(body.id);
+  return u;
+}
 
 const routes = {
   'POST /api/sync': (me, q, body) => sync(me, body),
@@ -149,6 +171,12 @@ const routes = {
     const rows = await db.query(`select chave as key, doc->'p'->>'title' as title from leituras where usuario = $1 and lido is not null order by lido desc limit 200`, [id]);
     return { ...u, lidos: named(rows) };
   },
+  'GET /api/admin': async me => {
+    await admin(me);
+    return db.query(`select u.id, u.nome, u.icone, u.foto_v, extract(epoch from now() - u.visto)::int as visto, extract(epoch from u.criado)::float8 as criado,
+      exists(select 1 from admins where usuario = u.id) as admin, (select count(*)::int from leituras where usuario = u.id and lido is not null) as lidos from usuarios u order by lower(u.nome), u.id`);
+  },
+  'POST /api/admin': (me, q, body) => remove(me, body),
   'GET /api/uso': () => db.query('select mes, fonte, via, bytes::float8 as bytes, paginas, round(bytes / 1024.0 / greatest(paginas, 1))::int as kb_por_pagina from uso order by mes desc, bytes desc limit 200'),
 };
 
@@ -171,4 +199,4 @@ async function handle(req, res, path, me) {
   return true;
 }
 
-module.exports = { handle };
+module.exports = { handle, exists };
