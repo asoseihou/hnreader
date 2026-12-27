@@ -379,8 +379,8 @@ const highRes=img=>prefs.hd??!!img
 function pageList(info,source,chapter){
   return Array.from({length:info.count},(_,i)=>{
     const own='/page?'+new URLSearchParams({source,chapter,n:i+1})
-    if(!WEB||source!=='mangadex')return {src:own,blocks:[]}
-    const eco=highRes(info.img)?'':'&eco=1'
+    if(!WEB)return {src:own,blocks:[]}
+    const eco=(source==='mangadex'&&!highRes(info.img))?'&eco=1':''
     return info.img?{src:info.img+'&n='+(i+1)+eco,alt:own+'&eco=1',blocks:[]}:{src:own+eco,blocks:[]}
   })
 }

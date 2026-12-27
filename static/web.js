@@ -120,7 +120,7 @@ if(account){
     if(!e.transferSize||e.responseStatus>=400)continue // página que falhou não conta
     const u=new URL(e.name),own=u.origin===location.origin
     if(own&&u.pathname==='/page')count((u.searchParams.get('source')||'').toLowerCase()+' vercel',e.transferSize,1)
-    else if(!own&&u.searchParams.has('c'))count('mangadex cloudflare',e.transferSize,1)
+    else if(!own&&u.searchParams.has('c'))count(((u.searchParams.get('src')||'mangadex').toLowerCase())+' cloudflare',e.transferSize,1)
   }}).observe({type:'resource',buffered:true})}catch{}
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState==='hidden')setTimeout(()=>{if(pending(read()).length)sync(true).catch(()=>{})})

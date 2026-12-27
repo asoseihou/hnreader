@@ -224,10 +224,10 @@ module.exports = async function handler(req, res) {
         const source = String(q.source || '').trim().toLowerCase();
         const chapter = String(q.chapter || '').trim();
         if (!source || !chapter) return res.status(400).json({ error: 'Falta source e chapter' });
-        if (source === 'mangadex') return res.status(200).json({ count: await dex.pages(chapter), ...images.link(chapter) });
+        if (source === 'mangadex') return res.status(200).json({ count: await dex.pages(chapter), ...images.link(source, chapter) });
         const urls = await sources.pages(source, chapter);
         res.setHeader('Cache-Control', 'private, max-age=3600');
-        return res.status(200).json({ count: urls.length });
+        return res.status(200).json({ count: urls.length, ...images.link(source, chapter) });
       }
 
       case '/capa':
