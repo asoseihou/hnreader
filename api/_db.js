@@ -15,6 +15,10 @@ const SCHEMA = `do $$ begin
     id serial primary key, de int not null references usuarios(id) on delete cascade, para int not null references usuarios(id) on delete cascade,
     texto text not null, quando timestamptz not null default now(), lida boolean not null default false);
   create index if not exists mensagens_para on mensagens(para, de, id);
+  create table if not exists geral(
+    id serial primary key, de int not null references usuarios(id) on delete cascade, texto text not null, quando timestamptz not null default now(),
+    nome_antes text); -- preenchido: não é mensagem, é troca do nome do chat (texto = nome novo)
+  create table if not exists geral_lida(usuario int primary key references usuarios(id) on delete cascade, ate int not null);
   create table if not exists tentativas(chave text primary key, n int not null, desde timestamptz not null default now());
   create table if not exists uso(mes text not null, fonte text not null, via text not null, bytes bigint not null, paginas int not null, primary key(mes, fonte, via));
 end $$`;

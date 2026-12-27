@@ -4,7 +4,7 @@
 // O endereço do banco vem da variável DATABASE_URL.
 const fs = require('fs'), path = require('path');
 const db = require('../api/_db');
-const TABLES = ['usuarios', 'leituras', 'uso'];
+const TABLES = ['usuarios', 'leituras', 'uso', 'geral', 'geral_lida'];
 
 async function dump() {
   const out = {};
@@ -12,10 +12,11 @@ async function dump() {
   return out;
 }
 async function restore(data) {
+  for (const t of ['geral', 'geral_lida']) data[t] ??= []; // cópias de antes do chat geral
   if (!TABLES.every(t => Array.isArray(data[t]))) throw Error('Arquivo de backup inválido.');
   if ((await db.query('select 1 from usuarios limit 1')).length) throw Error('O banco já tem contas. Restaure só em um banco vazio.');
   for (const t of TABLES) for (let i = 0; i < data[t].length; i += 200) await db.query(`insert into ${t} select * from jsonb_populate_recordset(null::${t}, $1::jsonb)`, [JSON.stringify(data[t].slice(i, i + 200))]);
-  await db.query(`select setval(pg_get_serial_sequence('usuarios', 'id'), (select coalesce(max(id), 1) from usuarios))`);
+  for (const t of ['usuarios', 'geral']) await db.query(`select setval(pg_get_serial_sequence('${t}', 'id'), coalesce(max(id), 1), max(id) is not null) from ${t}`);
 }
 module.exports = { dump, restore };
 

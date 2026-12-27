@@ -122,6 +122,22 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await pg.query("update mensagens set quando = now() - interval '7 hours'"); assert.equal((await talk(ana, bid)).length, 0); assert.equal(await novas(beto), 0);
   await send('/api/chat', ana, { para: bid, texto: 'nova' }); assert.equal((await pg.query('select count(*)::int n from mensagens')).rows[0].n, 1);
 
+  // chat geral: todos leem, fica guardado, não lidas até 10, cada um apaga só a sua, e o nome muda para todos
+  const room = async (c, q = '') => (await get('/api/geral' + q, c)).json(), sum = async c => (await get('/api/geral?resumo=1', c)).json();
+  assert.equal((await get('/api/geral', '')).status, 401); assert.deepEqual(await room(ana), []); assert.equal((await sum(ana)).nome, 'Chat geral');
+  const base = await novas(beto), said = await (await send('/api/geral', ana, { texto: 'Olá, é o geral' })).json(); assert.equal(said.nome, 'Ana');
+  assert.equal(await novas(beto), base + 1); assert.equal((await sum(beto)).ultima, 'Ana: Olá, é o geral'); assert.equal((await sum(ana)).novas, 0);
+  assert.equal((await room(beto))[0].minha, false); assert.equal((await sum(beto)).novas, 0);
+  await send('/api/geral', beto, { apagar: said.id }); assert.equal((await room(ana)).length, 1);
+  for (const b of [{ texto: '' }, { texto: 'x'.repeat(501) }, { nome: ' ' }, { nome: 'x'.repeat(31) }, { nome: 'Chat geral' }, { nome: 5 }, { apagar: 'x' }]) assert.equal((await send('/api/geral', ana, b)).status, 400);
+  const named = await (await send('/api/geral', beto, { nome: ' Chat  global ' })).json(); assert.deepEqual([named.nome, named.nome_antes, named.texto], ['Beto', 'Chat geral', 'Chat global']);
+  assert.equal((await sum(ana)).nome, 'Chat global'); assert.equal((await sum(ana)).novas, 0); await send('/api/geral', beto, { apagar: named.id }); assert.equal((await sum(ana)).nome, 'Chat global');
+  await pg.query("update geral set quando = now() - interval '400 days'"); assert.equal((await room(ana)).length, 2); // permanente
+  await pg.query(`insert into geral(de, texto) select ${bid}, 'm' || i from generate_series(1, 60) i`); assert.equal((await sum(ana)).novas, 10);
+  { const last = await room(ana), old = await room(ana, '?antes=' + last[0].id); assert.equal(last.length, 50); assert.equal(old.length, 12); assert.equal(old.at(-1).id, last[0].id - 1); assert.equal(last.at(-1).texto, 'm60'); }
+  await send('/api/geral', ana, { apagar: said.id }); assert.ok(!(await room(ana, '?antes=30')).some(m => m.id === said.id));
+  assert.equal((await sum(jar(await create('Eva')))).novas, 0); // conta nova não recebe o passado como novidade
+
   // foto: só imagem pequena
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   assert.equal((await send('/api/foto', ana, { data: Buffer.from('<svg onload=alert(1)>').toString('base64') })).status, 400);

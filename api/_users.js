@@ -7,6 +7,9 @@ const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000;
 const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
 const FRESH = `m.quando > now() - interval '6 hours'`; // mensagem mais velha que isso não aparece e é apagada
+// Não lidas do chat geral, contadas até 10: a tela mostra "9+". Conta nova não recebe o passado como novidade.
+const UNREAD = `(select count(*)::int from (select 1 from geral g where g.nome_antes is null and g.de <> $1::int and g.id > coalesce((select ate from geral_lida where usuario = $1::int), 0)
+  and g.quando > (select criado from usuarios where id = $1::int) limit 10) n)`;
 const int = v => Number.isInteger(v) && v >= 0 && v < 2 ** 31;
 
 const kind = b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
@@ -40,7 +43,7 @@ async function sync(me, body) {
       where leituras.rev = (select b.base from jsonb_to_recordset($2::jsonb) as b(key text, base int) where b.key = leituras.chave)
       returning chave)
     select c.rev, coalesce((select jsonb_agg(chave) from g), '[]') as ok,
-      (select count(*)::int from mensagens m where m.para = $1::int and not m.lida and ${FRESH}) as novas from c`, [me, JSON.stringify(clean)]);
+      (select count(*)::int from mensagens m where m.para = $1::int and not m.lida and ${FRESH}) + ${UNREAD} as novas from c`, [me, JSON.stringify(clean)]);
   if (!account) throw db.fail('Esta conta não existe mais.', 401);
   const { ok } = account;
   const fresh = await db.query('select chave, rev, doc from leituras where usuario = $1 and rev > $2 and not (chave = any($3::text[])) order by rev', [me, since, ok]);
@@ -79,6 +82,29 @@ async function say(me, body) {
   return { id: m.id, minha: true, texto: text, quando: m.quando };
 }
 
+// Chat geral: todas as contas, mensagens permanentes. Abre com as 50 últimas; "antes" busca as mais antigas.
+const NAME = `coalesce((select texto from geral where nome_antes is not null order by id desc limit 1), 'Chat geral')`;
+const LINE = `g.id, g.de, g.texto, g.nome_antes, extract(epoch from g.quando)::float8 as quando, u.nome, u.icone, u.foto_v`;
+async function general(me, q) {
+  const n = v => /^\d{1,9}$/.test(v || '') ? +v : 0, before = n(q.antes), since = n(q.desde);
+  const rows = await db.query(`select * from (select ${LINE} from geral g join usuarios u on u.id = g.de where ${before ? 'g.id < $1' : 'g.id > $1'} order by g.id desc limit ${since ? 100 : 50}) t order by id`, [before || Math.max(0, since - 20)]);
+  if (!before && rows.length) await db.query('insert into geral_lida values($1, $2) on conflict(usuario) do update set ate = excluded.ate where geral_lida.ate < excluded.ate', [me, rows.at(-1).id]);
+  return rows.map(r => ({ ...r, minha: r.de === me }));
+}
+async function sayAll(me, body) {
+  if (body?.apagar != null) {
+    if (!int(body.apagar)) throw db.fail('Mensagem inválida.', 400);
+    await db.query('delete from geral where id = $1 and de = $2 and nome_antes is null', [body.apagar, me]);
+    return { ok: true };
+  }
+  const rename = body?.nome != null, text = rename ? (typeof body.nome === 'string' ? body.nome.replace(/\s+/g, ' ').trim() : '') : typeof body?.texto === 'string' ? body.texto.trim() : '';
+  if (!text || text.length > (rename ? 30 : 500)) throw db.fail(rename ? 'O nome precisa ter de 1 a 30 caracteres.' : 'Escreva de 1 a 500 caracteres.', 400);
+  await limit('geral:' + me, 200);
+  const [m] = await db.query(`with g as (insert into geral(de, texto, nome_antes) select $1::int, $2::text, case when $3::boolean then ${NAME} end where not $3::boolean or ${NAME} <> $2::text returning *) select ${LINE} from g join usuarios u on u.id = g.de`, [me, text, rename]);
+  if (!m) throw db.fail('O chat já tem este nome.', 400);
+  return { ...m, minha: true };
+}
+
 async function photo(me, body) {
   let bytes = null;
   if (body?.data != null) {
@@ -94,6 +120,9 @@ const self = async me => {
   return u;
 };
 
+const summary = async me => (await db.query(`select ${UNREAD} as novas, coalesce((select ate from geral_lida where usuario = $1::int), 0) as lida, ${NAME} as nome,
+  (select u.nome || ': ' || left(g.texto, 80) from geral g join usuarios u on u.id = g.de where g.nome_antes is null order by g.id desc limit 1) as ultima`, [me]))[0];
+
 const routes = {
   'POST /api/sync': (me, q, body) => sync(me, body),
   'GET /api/me': me => self(me),
@@ -106,6 +135,8 @@ const routes = {
   'POST /api/foto': async (me, q, body) => { await photo(me, body); return self(me); },
   'GET /api/chat': (me, q) => chat(me, q.u, q.desde),
   'POST /api/chat': (me, q, body) => say(me, body),
+  'GET /api/geral': (me, q) => q.resumo ? summary(me) : general(me, q),
+  'POST /api/geral': (me, q, body) => sayAll(me, body),
   'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title, coalesce(r.n, 0) as novas from usuarios u
     left join (select m.de, count(*) filter (where not m.lida)::int as n from mensagens m where m.para = $1 and ${FRESH} group by m.de) r on r.de = u.id
     left join lateral (select chave, doc->'p'->>'title' as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
