@@ -167,7 +167,7 @@ const dropped=()=>new Set(stored('leitor_apagados',[]))
 const drop=ids=>localStorage.setItem('leitor_apagados',JSON.stringify([...dropped(),...ids].slice(-1000)))
 const releaseRows=r=>{const gone=dropped();return Object.keys(KINDS).flatMap(kind=>(r?.[kind]||[]).filter(m=>!gone.has(m.id)).map(m=>({kind,...m})))}
 const alertIds=(news,r)=>[...news.rows.map(n=>n.key+' '+n.chapter),...releaseRows(r).map(m=>m.id)]
-function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n;$('bell').setAttribute('aria-label',n?`Avisos: ${n} não vistos`:'Avisos')}
+function setBadge(n){$('badge').textContent=n>99?'99+':n;$('badge').hidden=!n;$('bell').setAttribute('aria-label',n?`Notificações: ${n} não vistas`:'Notificações')}
 async function badge(){
   const news=await api('/api/news').catch(()=>({rows:[]}))
   // durante a leitura não disputa a rede com as páginas

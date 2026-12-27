@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.3.1 — 2026-12-27
+
+- O botão Notificações fica em vermelho no canto superior direito (no celular, na barra de baixo).
+
 ## 1.3.0 — 2026-12-27
 
 - Sino de notificações, no app e no site, com abrir, apagar uma e limpar tudo: capítulos novos dos títulos em Lendo e lançamentos do MangaDex de autores e editoras que você já leu ou parecidos com a sua leitura.
