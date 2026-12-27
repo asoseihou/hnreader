@@ -162,7 +162,7 @@ module.exports = async function handler(req, res) {
 
   try {
     if (pathname === '/api/sair' && req.method === 'POST') { auth.logout(res); return res.status(200).json({ ok: true }); }
-    if (!await users.exists(me)) { auth.logout(res); return res.status(401).json({ error: 'Esta conta não existe mais.' }); }
+    if (!await users.exists(me, auth.since(req))) { auth.logout(res); return res.status(401).json({ error: 'Entre de novo na sua conta.' }); }
     if (await users.handle(req, res, pathname, me)) return;
     switch (pathname) {
       case '/api/sources':

@@ -186,7 +186,17 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
             if(!confirm(`Remover a conta de ${u.nome}? Somem o perfil, o histórico, a estante e as mensagens dessa pessoa. Não dá para desfazer.`))return
             b.disabled=true;err.textContent=''
             try{await send('/api/admin',{id:u.id,nome:u.nome});n.remove();total.textContent=count(--left);flash('Conta removida: '+u.nome)}catch(e){err.textContent=e.message;b.disabled=false}
-          }});b.setAttribute('aria-label','Remover a conta de '+u.nome);n.append(b)
+          }});b.setAttribute('aria-label','Remover a conta de '+u.nome)
+          const c=el('button',{textContent:'Gerar código',onclick:async()=>{
+            c.disabled=true;err.textContent=''
+            try{
+              const {codigo}=await send('/api/admin',{id:u.id,nome:u.nome,codigo:true}),old=n.querySelector('.cod')
+              const copy=el('button',{textContent:'Copiar',onclick:()=>navigator.clipboard.writeText(codigo).then(()=>flash('Código copiado'),()=>flash('Não deu para copiar. Selecione o código.'))})
+              const line=el('p',{className:'cod'},el('strong',{textContent:codigo}),copy,el('small',{textContent:`Envie só para ${u.nome}. Vale 24 horas e uma vez, em Entrar → Esqueci minha senha. Depois de fechar, ele não aparece de novo.`}));line.setAttribute('role','status')
+              old?old.replaceWith(line):n.append(line)
+            }catch(e){err.textContent=e.message}
+            c.disabled=false
+          }});c.setAttribute('aria-label','Gerar código de senha nova para '+u.nome);n.append(el('span',{className:'acts'},c,b))
         }
         return n
       }

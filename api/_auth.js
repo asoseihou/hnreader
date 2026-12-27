@@ -31,57 +31,88 @@ async function limit(key, max) {
 
 const STYLE = 'body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px Bahnschrift,"Roboto Condensed",system-ui,sans-serif;background:#fff;color:#111}form{border:4px solid #111;padding:26px 24px;width:min(380px,90vw);box-sizing:border-box}h1{margin:0 0 14px;font-size:32px;line-height:1.1}label{display:block;margin:12px 0 4px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border:2px solid #111;border-radius:0}button{margin-top:18px;background:#d5281e;color:#fff;font-weight:700;cursor:pointer}p{margin:14px 0 0}.e{color:#b3130f;font-weight:600}a{color:#111;display:inline-block;padding:10px 0}small{color:#595959}';
 const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-function page(res, status, create, message = '', name = '') {
+const FORMS = {
+  entrar: { title: 'Entrar', query: '', links: [['?criar=1', 'Criar uma conta'], ['?esqueci=1', 'Esqueci minha senha']] },
+  criar: { title: 'Criar conta', query: '?criar=1', links: [['', 'Já tenho conta']] },
+  esqueci: { title: 'Criar senha nova', query: '?esqueci=1', links: [['', 'Voltar para entrar']] },
+};
+function page(res, status, mode, message = '', name = '') {
   res.statusCode = status;
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'sha256-${crypto.createHash('sha256').update(STYLE).digest('base64')}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
-  const title = create ? 'Criar conta' : 'Entrar';
-  res.end(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title><style>${STYLE}</style><form method="post" action="/api/auth${create ? '?criar=1' : ''}"><h1>${title}</h1>${message && `<p class="e" role="alert">${message}</p>`}<label for="n">Nome</label><input id="n" name="nome" value="${esc(name)}" required maxlength="16" autocapitalize="none" autocomplete="username"${create ? ' aria-describedby="r"' : ''}>${create ? '<small id="r">De 3 a 16 letras ou números, sem espaço. As outras pessoas veem este nome.</small>' : ''}<label for="s">Senha</label><input id="s" name="senha" type="password" required ${create ? 'minlength="8" ' : ''}maxlength="200" autocomplete="${create ? 'new' : 'current'}-password">${create ? '<label for="c">Senha do convite</label><input id="c" name="convite" type="password" required autocomplete="off">' : ''}<button>${title}</button><a href="/api/auth${create ? '">Já tenho conta' : '?criar=1">Criar uma conta'}</a></form></html>`);
+  const { title, query, links } = FORMS[mode], create = mode === 'criar', fresh = mode !== 'entrar';
+  res.end(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title><style>${STYLE}</style><form method="post" action="/api/auth${query}"><h1>${title}</h1>${message && `<p class="e" role="alert">${message}</p>`}`
+    + (mode === 'esqueci' ? '<p>Peça um código a quem te convidou. Ele vale por 24 horas e só pode ser usado uma vez.</p>' : '')
+    + `<label for="n">Nome</label><input id="n" name="nome" value="${esc(name)}" required maxlength="16" autocapitalize="none" autocomplete="username"${create ? ' aria-describedby="r"' : ''}>${create ? '<small id="r">De 3 a 16 letras ou números, sem espaço. As outras pessoas veem este nome.</small>' : ''}`
+    + (mode === 'esqueci' ? '<label for="k">Código</label><input id="k" name="codigo" required maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false">' : '')
+    + `<label for="s">${mode === 'esqueci' ? 'Senha nova' : 'Senha'}</label><input id="s" name="senha" type="password" required ${fresh ? 'minlength="8" ' : ''}maxlength="200" autocomplete="${fresh ? 'new' : 'current'}-password">`
+    + (create ? '<label for="c">Senha do convite</label><input id="c" name="convite" type="password" required autocomplete="off">' : '')
+    + `<button>${title}</button>${links.map(([q, t]) => `<a href="/api/auth${q}">${t}</a>`).join('<br>')}</form></html>`);
 }
 
-function cookies(res, id) {
-  const exp = Math.floor(Date.now() / 1000) + DAYS_30, life = `Path=/; Secure; SameSite=Lax; Max-Age=${id ? DAYS_30 : 0}`;
+// Código de uso único que quem administra entrega a quem esqueceu a senha. O banco guarda só o resumo dele.
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem I, O, 0 e 1, que se confundem
+const digest = code => crypto.createHash('sha256').update(code).digest('hex');
+const newCode = () => { const c = Array.from({ length: 10 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join(''); return { shown: c.slice(0, 5) + '-' + c.slice(5), saved: digest(c) }; };
+
+function cookies(res, id, at = Math.floor(Date.now() / 1000)) {
+  const exp = at + DAYS_30, life = `Path=/; Secure; SameSite=Lax; Max-Age=${id ? DAYS_30 : 0}`;
   res.setHeader('Set-Cookie', [`leitor_auth=${id ? `${id}.${exp}.${sign(`${id}.${exp}`)}` : ''}; HttpOnly; ${life}`, `leitor_web=${id || ''}; ${life}`]);
   res.setHeader('Cache-Control', 'no-store');
 }
 
+const alive = new Map(); // logins conferidos há pouco; ver exists em _users.js
 async function login(req, res) {
-  const create = req.query.criar === '1';
-  if (req.method === 'GET') return page(res, 200, create);
-  if (req.method !== 'POST') return page(res, 405, create, 'Pedido inválido.');
+  const create = req.query.criar === '1', reset = !create && req.query.esqueci === '1', mode = create ? 'criar' : reset ? 'esqueci' : 'entrar';
+  if (req.method === 'GET') return page(res, 200, mode);
+  if (req.method !== 'POST') return page(res, 405, mode, 'Pedido inválido.');
   let body = req.body;
   if (typeof body === 'string') body = Object.fromEntries(new URLSearchParams(body));
   const field = k => typeof body?.[k] === 'string' ? body[k] : '';
   const name = field('nome').trim().normalize('NFKC'), key = name.toLowerCase(), password = field('senha');
   try {
-    if (!/^[\p{L}\p{N}_]{3,16}$/u.test(name)) return page(res, 400, create, 'Nome de 3 a 16 letras ou números, sem espaço.', name.slice(0, 16));
-    if (password.length > 200) return page(res, 400, create, 'Senha longa demais.', name);
+    if (!/^[\p{L}\p{N}_]{3,16}$/u.test(name)) return page(res, 400, mode, 'Nome de 3 a 16 letras ou números, sem espaço.', name.slice(0, 16));
+    if (password.length > 200) return page(res, 400, mode, 'Senha longa demais.', name);
     // a Vercel escreve x-forwarded-for; quem acessa não consegue forjar
     await limit('ip:' + String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), 30);
-    let id;
+    let id, at;
     if (create) {
       const invite = (process.env.LEITOR_PASSWORD || '').trim();
-      if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, create, 'Senha do convite incorreta.', name);
-      if (password.length < 8) return page(res, 400, create, 'A senha precisa de pelo menos 8 caracteres.', name);
+      if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, mode, 'Senha do convite incorreta.', name);
+      if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
       const [row] = await db.query('insert into usuarios(nome, chave, senha) values($1, $2, $3) on conflict(chave) do nothing returning id', [name, key, await hash(password)]);
-      if (!row) return page(res, 409, create, 'Esse nome já existe. Escolha outro.', name);
+      if (!row) return page(res, 409, mode, 'Esse nome já existe. Escolha outro.', name);
       id = row.id;
+    } else if (reset) {
+      await limit('codigo:' + key, 10);
+      if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
+      at = Math.floor(Date.now() / 1000);
+      // gasta o código e troca a senha em um comando só: dois pedidos juntos não usam o mesmo código
+      const [row] = await db.query(`with c as (delete from codigos using usuarios u where u.id = codigos.usuario and u.chave = $1 and codigos.codigo = $2 and codigos.ate > now() returning codigos.usuario)
+        update usuarios set senha = $3, senha_em = $4 from c where usuarios.id = c.usuario returning usuarios.id`, [key, digest(field('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '')), await hash(password), at]);
+      if (!row) return page(res, 401, mode, 'Nome ou código incorreto, ou o código venceu. Peça outro.', name);
+      id = row.id;
+      alive.delete(id);
+      await db.query('delete from tentativas where chave = any($1::text[])', [['nome:' + key, 'codigo:' + key]]);
     } else {
       await limit('nome:' + key, 10);
       const [row] = await db.query('select id, senha from usuarios where chave = $1', [key]);
-      if (!row || !await matches(password, row.senha)) return page(res, 401, create, 'Nome ou senha incorretos.', name);
+      if (!row || !await matches(password, row.senha)) return page(res, 401, mode, 'Nome ou senha incorretos.', name);
       id = row.id;
       await db.query(`delete from tentativas where chave = $1 or desde < now() - interval '1 day'`, ['nome:' + key]);
     }
-    cookies(res, id);
+    cookies(res, id, at);
     res.setHeader('Location', '/');
     res.statusCode = 303;
     res.end();
   } catch (e) {
     if (!e.status) console.error(e);
-    page(res, e.status || 502, create, e.status ? e.message : 'O banco não respondeu. Tente de novo.', name);
+    page(res, e.status || 502, mode, e.status ? e.message : 'O banco não respondeu. Tente de novo.', name);
   }
 }
 
-module.exports = { userOf, login, limit, logout: res => cookies(res, null) };
+// Quando o login deste pedido foi feito.
+const since = req => +/(?:^|;\s*)leitor_auth=\d+\.(\d+)\./.exec(req.headers.cookie || '')?.[1] - DAYS_30;
+
+module.exports = { userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };

@@ -1,7 +1,7 @@
 // Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
 const db = require('./_db');
 const catalog = require('./_catalog');
-const { limit } = require('./_auth');
+const { limit, newCode, alive } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o banco grátis tem 1 GB para todos
@@ -125,21 +125,28 @@ const self = async me => {
 const summary = async me => (await db.query(`select ${UNREAD} as novas, coalesce((select ate from geral_lida where usuario = $1::int), 0) as lida, ${NAME} as nome,
   (select u.nome || ': ' || left(g.texto, 80) from geral g join usuarios u on u.id = g.de where g.nome_antes is null order by g.id desc limit 1) as ultima`, [me]))[0];
 
-// O login é um cookie assinado que vale 30 dias; isto corta quem foi removido. Guarda a resposta por 5 minutos para não consultar o banco a cada página.
-const alive = new Map();
-async function exists(me) {
-  if (alive.get(me) > Date.now()) return true;
+// O login é um cookie assinado que vale 30 dias; isto corta quem foi removido e os logins de antes de uma troca de senha. Guarda a resposta por 5 minutos para não consultar o banco a cada página.
+async function exists(me, since) {
+  const hit = alive.get(me);
+  if (hit?.until > Date.now() && since >= hit.from) return true;
   let row;
-  try { [row] = await db.query('select 1 from usuarios where id = $1', [me]); } catch { return true; } // banco fora do ar não derruba a leitura
-  if (row) alive.set(me, Date.now() + 300e3);
-  return !!row;
+  try { [row] = await db.query('select coalesce(senha_em, 0) as desde from usuarios where id = $1', [me]); } catch { return true; } // banco fora do ar não derruba a leitura
+  if (row) alive.set(me, { until: Date.now() + 300e3, from: row.desde });
+  return !!row && since >= row.desde;
 }
 async function admin(me) {
   if (!(await self(me)).admin) throw db.fail('Só para quem administra.', 403);
 }
-async function remove(me, body) {
+async function manage(me, body) {
   await admin(me);
   if (!int(body?.id) || typeof body.nome !== 'string') throw db.fail('Conta inválida.', 400);
+  if (body.codigo === true) {
+    const { shown, saved } = newCode();
+    const [c] = await db.query(`insert into codigos select id, $3, now() + interval '24 hours' from usuarios where id = $1 and nome = $2 and not exists(select 1 from admins where usuario = $1)
+      on conflict(usuario) do update set codigo = excluded.codigo, ate = excluded.ate returning usuario`, [body.id, body.nome, saved]);
+    if (!c) throw db.fail('Código não gerado: a conta não existe mais ou é de administrador.', 409);
+    return { codigo: shown };
+  }
   // nome e número precisam bater; quem administra não some por aqui
   const [u] = await db.query('delete from usuarios where id = $1 and nome = $2 and not exists(select 1 from admins where usuario = $1) returning nome', [body.id, body.nome]);
   if (!u) throw db.fail('Não removida: a conta não existe mais ou é de administrador.', 409);
@@ -178,7 +185,7 @@ const routes = {
     return db.query(`select u.id, u.nome, u.icone, u.foto_v, extract(epoch from now() - u.visto)::int as visto, extract(epoch from u.criado)::float8 as criado,
       exists(select 1 from admins where usuario = u.id) as admin, (select count(*)::int from leituras where usuario = u.id and lido is not null) as lidos from usuarios u order by lower(u.nome), u.id`);
   },
-  'POST /api/admin': (me, q, body) => remove(me, body),
+  'POST /api/admin': (me, q, body) => manage(me, body),
   'GET /api/uso': () => db.query('select mes, fonte, via, bytes::float8 as bytes, paginas, round(bytes / 1024.0 / greatest(paginas, 1))::int as kb_por_pagina from uso order by mes desc, bytes desc limit 200'),
 };
 

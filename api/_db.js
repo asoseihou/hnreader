@@ -20,6 +20,8 @@ const SCHEMA = `do $$ begin
     nome_antes text); -- preenchido: não é mensagem, é troca do nome do chat (texto = nome novo)
   create table if not exists geral_lida(usuario int primary key references usuarios(id) on delete cascade, ate int not null);
   create table if not exists admins(usuario int primary key references usuarios(id) on delete cascade); -- só se entra aqui pelo painel do Neon
+  alter table usuarios add column if not exists senha_em int; -- quando a senha foi trocada: login feito antes disso não vale mais
+  create table if not exists codigos(usuario int primary key references usuarios(id) on delete cascade, codigo text not null, ate timestamptz not null);
   create table if not exists tentativas(chave text primary key, n int not null, desde timestamptz not null default now());
   create table if not exists uso(mes text not null, fonte text not null, via text not null, bytes bigint not null, paginas int not null, primary key(mes, fonte, via));
 end $$`;

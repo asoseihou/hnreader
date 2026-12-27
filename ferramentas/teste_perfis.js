@@ -201,6 +201,23 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   for (const p of ['/api/me', '/api/sources', '/api/social']) { const r = await get(p, leo); assert.equal(r.status, 401, p); assert.ok(r.headers.getSetCookie().every(c => c.includes('Max-Age=0'))); }
   assert.equal((await create('Leo')).status, 303);
 
+  // esqueci a senha: código de quem administra, uma vez só, e os logins antigos caem
+  const lia = jar(await create('Lia')), liaId = +/leitor_web=(\d+)/.exec(lia)[1], reset = (nome, codigo, senha, ip = '9.9.9.1') => form('/api/auth?esqueci=1', { nome, codigo, senha }, ip);
+  await send('/api/sync', lia, { since: 0, rows: [['mal:2', 0, { p: { updated: 5 } }]] });
+  const ask4 = async (c, id, nome) => { const r = await send('/api/admin', c, { id, nome, codigo: true }); return [r.status, (await r.json()).codigo]; };
+  assert.equal((await ask4(lia, liaId, 'Lia'))[0], 403); assert.equal((await ask4(ana, +id, 'Ana'))[0], 409, 'conta de administrador'); assert.equal((await ask4(ana, liaId, 'Beto'))[0], 409);
+  const [, first] = await ask4(ana, liaId, 'Lia'), [, codeNow] = await ask4(ana, liaId, 'Lia'); assert.match(codeNow, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  assert.ok(!JSON.stringify((await pg.query('select * from codigos')).rows).includes(codeNow.replace('-', '')), 'código legível no banco');
+  assert.equal((await reset('Lia', first, 'senha-nova-22')).status, 401, 'código substituído'); assert.equal((await reset('Beto', codeNow, 'senha-nova-22')).status, 401, 'código de outra pessoa');
+  assert.equal((await reset('Lia', codeNow, 'curta')).status, 400); assert.equal((await reset('Lia', '', 'senha-nova-22')).status, 401);
+  await pg.query("update codigos set ate = now() - interval '1 second'"); assert.equal((await reset('Lia', codeNow, 'senha-nova-22')).status, 401, 'código vencido'); await pg.query("update codigos set ate = now() + interval '1 hour'");
+  assert.equal((await get('/api/me', lia)).status, 200); await wait(1100);
+  const both = await Promise.all([1, 2].map(() => reset('lia', ' ' + codeNow.toLowerCase() + ' ', 'senha-nova-22'))); assert.deepEqual(both.map(r => r.status).sort(), [303, 401], 'código usado duas vezes');
+  const lia2 = jar(both.find(r => r.status === 303)); assert.equal((await get('/api/me', lia2)).status, 200); assert.equal((await get('/api/me', lia)).status, 401, 'login antigo');
+  assert.equal((await form('/api/auth', { nome: 'Lia', senha: 'senha-longa-1' }, '9.9.9.2')).status, 401); assert.equal((await form('/api/auth', { nome: 'Lia', senha: 'senha-nova-22' }, '9.9.9.2')).status, 303);
+  assert.equal((await pg.query('select 1 from leituras where usuario = $1', [liaId])).rows.length, 1, 'histórico continua'); assert.equal((await get('/api/me', ana)).status, 200);
+  let many; for (let i = 0; i < 12; i++) many = (await reset('Lia', 'ERRADO' + i, 'senha-nova-22', '9.9.8.' + i)).status; assert.equal(many, 429);
+
   // sair
   const out = await send('/api/sair', ana, {}); assert.ok(out.headers.getSetCookie().every(c => c.includes('Max-Age=0')));
   server.close(); await pg.close(); console.log('perfis: ok'); process.exit(0);
