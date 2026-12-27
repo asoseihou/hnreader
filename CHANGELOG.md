@@ -2,7 +2,7 @@
 
 ## Não lançada
 
-- Site: nada abre sem a senha, que saiu do código. Três erros bloqueiam por 24 horas.
+- Site: nada abre sem a senha, que saiu do código.
 - Site: catálogo completo, filtros, Match, Wrapped, estante, meta e progresso como no app.
 - Site: capas e idiomas do MangaDex corrigidos; o capítulo reabre na página certa.
 - O app do PC e o acesso pelo celular não ficam mais presos na tela de senha.

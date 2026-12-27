@@ -25,8 +25,8 @@ O aplicativo opera em duas modalidades. OCR, dicionário, Anki, busca por imagem
 ## 2. Senha do site
 
 - A senha existe só na variável `LEITOR_PASSWORD` da Vercel. Nada no código, nem valor padrão.
-- Sem a variável, ou sem o Redis de tentativas, ninguém entra.
-- Três erros bloqueiam o endereço de quem tentou por 24 horas. O Redis (Upstash, plano grátis) guarda só a contagem.
+- Sem a variável, ninguém entra.
+- Sem limite de erros: cada senha errada só demora um segundo a mais.
 - Trocar a senha na Vercel e publicar de novo desconecta todo mundo.
 - O app do PC não usa senha.
 

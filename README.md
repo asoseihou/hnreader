@@ -17,7 +17,7 @@ Teclas: `←` avança, `→` volta, `D` página dupla, `T` texto do OCR, `Esc` f
 
 ## Site
 
-`static/`, `api/` e `middleware.js` rodam na Vercel, atrás de senha. São necessários a variável `LEITOR_PASSWORD` e um Redis da Upstash ligado ao projeto; sem os dois, ninguém entra. Três erros bloqueiam por 24 horas.
+`static/`, `api/` e `middleware.js` rodam na Vercel, atrás de senha. A senha fica na variável `LEITOR_PASSWORD`; sem ela, ninguém entra.
 
 ## Créditos
 
