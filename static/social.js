@@ -75,7 +75,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   function talk(u){
     const ticket=opened=Symbol(),all=u.geral,path=all?'/api/geral':'/api/chat',title=u.nome,label=all?'Mensagem para todos':'Mensagem para '+u.nome
     let msgs=[],last=0,moved=Date.now(),timer,busy=false,older=false,line=false
-    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:label,autocomplete:'off',enterKeyHint:'send'}),go=el('button',{className:'go'},...drawn('Enviar','M3 20.500 21.500 12 3 3.500V10l12 2-12 2z'))
+    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('textarea',{rows:1,maxLength:500,placeholder:label,autocomplete:'off'}),go=el('button',{className:'go'},...drawn('Enviar','M3 20.500 21.500 12 3 3.500V10l12 2-12 2z'))
     go.setAttribute('aria-label','Enviar');log.setAttribute('role','log');log.setAttribute('aria-label',title);input.setAttribute('aria-label',label);err.setAttribute('role','alert')
     const day=m=>new Date(m.quando*1000).toDateString()
     const dayName=m=>{const d=new Date(m.quando*1000),n=new Date(),y=new Date();y.setDate(n.getDate()-1);return d.toDateString()===n.toDateString()?'Hoje':d.toDateString()===y.toDateString()?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()!==n.getFullYear()&&{year:'numeric'})})}
@@ -127,14 +127,16 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       if(document.visibilityState==='visible'&&still<600e3)timer=setTimeout(poll,still>60e3?30e3:all?15e3:10e3)
     }
     wake=()=>{if(!live())return;const still=Date.now()-moved;moved=Date.now();if(!timer||still>60e3)poll()}
-    // Enter envia, menos quando ele está confirmando uma palavra no teclado japonês
-    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();form.requestSubmit()}}
+    // no celular Enter quebra linha e o botão envia; no computador Enter envia e Shift+Enter quebra linha
+    // Enter que confirma uma palavra no teclado japonês nunca envia
+    input.onkeydown=e=>{if(e.key==='Enter'&&!touch.matches&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();form.requestSubmit()}}
     log.onclick=()=>{if(touch.matches)input.blur()}
-    input.oninput=log.onpointerdown=log.onkeydown=()=>wake()
+    const grow=()=>{const end=log.scrollHeight-log.scrollTop-log.clientHeight<80;input.style.height='auto';input.style.height=input.scrollHeight+4+'px';if(end)log.scrollTop=log.scrollHeight}
+    input.oninput=()=>{grow();wake()};log.onpointerdown=log.onkeydown=()=>wake()
     const form=el('form',{onsubmit:async e=>{
       e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
       go.disabled=true;err.textContent='';if(touch.matches)input.blur() // fecha o teclado do celular
-      try{add([await send(path,all?{texto}:{para:u.id,texto})]);input.value='';log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
+      try{add([await send(path,all?{texto}:{para:u.id,texto})]);input.value='';grow();log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
       go.disabled=false;if(!touch.matches)input.focus()
     }},input,go)
     // o nome do chat geral: qualquer pessoa muda, e a troca aparece na conversa

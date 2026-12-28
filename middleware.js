@@ -4,7 +4,8 @@ export const config = { matcher: '/(.*)' };
 const bytes = s => new TextEncoder().encode(s);
 
 export default async function middleware(req) {
-  if (new URL(req.url).pathname === '/api/auth') return;
+  // o iPhone busca o ícone e o nome do app sem mandar o login; nenhum dos dois é particular
+  if (['/api/auth', '/app.webmanifest', '/icone.png'].includes(new URL(req.url).pathname)) return;
   // Mesma regra de userOf, em api/_auth.js
   const m = /(?:^|;\s*)leitor_auth=(\d+\.(\d+))\.([0-9a-f]{64})(?:;|$)/.exec(req.headers.get('cookie') || '');
   const secret = process.env.DATABASE_URL;

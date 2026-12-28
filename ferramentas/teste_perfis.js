@@ -14,6 +14,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
   // sem login, nada abre
   for (const p of ['/app.js', '/social.js', '/api/me', '/api/social', '/api/foto?u=1', '/page?source=mangadex&chapter=x&n=1']) assert.equal((await get(p, '')).status, 401, p);
+  for (const p of ['/app.webmanifest', '/icone.png']) assert.equal((await get(p, '')).status, 200, p); // ícone e nome do app não pedem login
   assert.equal((await fetch(url + '/', { redirect: 'manual', headers: { accept: 'text/html' } })).headers.get('location'), '/api/auth');
 
   // contas

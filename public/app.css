@@ -66,11 +66,15 @@ nav{position:relative}#bell{display:flex;align-items:center;gap:6px;background:v
 .chapters small,.chapters .done{color:var(--dim)}.chapters small{flex:none;max-width:45%}.chapters a.now{background:var(--ink);color:var(--bg)}.chapters .now small{color:inherit}
 
 /* leitor */
-#reader{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;background:var(--desk)}
+body{padding-top:env(safe-area-inset-top)}
+#reader{position:relative;box-sizing:border-box;padding-top:env(safe-area-inset-top);display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;background:var(--desk)}
 #bar,#foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 14px;background:var(--bg);z-index:5}#bar{border-bottom:3px solid var(--ink)}#foot{border-top:3px solid var(--ink);flex-wrap:nowrap}
 #bar a{color:inherit}#bar select,#bar button,#foot button{padding:4px 8px}#bar select{max-width:190px}#bar label{display:flex;gap:6px;align-items:center;font-size:14px}#glow{width:90px}
 #title{margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch}#seek{flex:1;min-width:0}#pos{min-width:84px;text-align:right;font-variant-numeric:tabular-nums}
-#reader.bare #bar,#reader.bare #foot{display:none}
+#reader.bare #bar,#reader.bare #foot>:not(#pos){display:none}
+/* controles escondidos: fica só o número da página */
+#reader.bare #foot{position:absolute;right:max(8px,env(safe-area-inset-right));bottom:max(6px,env(safe-area-inset-bottom));padding:0;border:0;background:none;pointer-events:none}#reader.bare #pos{min-width:0;padding:1px 8px;font-size:13px;background:#000a;color:#fff}#reader.bare #pos:empty{display:none}
+#install{max-width:min(420px,calc(100% - 32px));box-sizing:border-box;border:4px solid var(--ink);background:var(--bg);color:var(--ink);padding:18px 20px}#install::backdrop{background:#0009}#install h2{margin:0}#install li{margin:8px 0}
 #paper{display:flex;flex-direction:row-reverse;justify-content:center;align-items:center;flex:1;min-height:0;touch-action:pan-x pan-y pinch-zoom}#paper:focus-visible{outline:none}
 .page{position:relative;flex:none;height:100%;container-type:size;isolation:isolate}
 .page img{display:block;width:100%;height:100%;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;filter:brightness(var(--glow,1))}
@@ -108,7 +112,7 @@ nav{position:relative}#bell{display:flex;align-items:center;gap:6px;background:v
   .i,.i svg{display:block}.l{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} /* só o desenho aparece; o leitor de tela continua lendo o nome */
   #nav>a,#nav>button{display:grid;place-items:center;flex:1;min-width:0;min-height:55px;padding:0;border:0;position:relative}#bell{background:var(--red);color:#fff}#bell svg{width:25px;height:25px}#badge{position:absolute;top:4px;right:4px}
   #extra{display:none;position:absolute;bottom:100%;left:0;right:0;background:var(--bg);border-top:3px solid var(--ink);padding:8px 16px}#nav.open #extra{display:block}#nav.open #more{background:var(--ink);color:var(--bg)}
-  #extra a,#extra label{display:flex;min-height:48px;align-items:center;justify-content:space-between;padding:0 4px;border-bottom:1px solid var(--soft);font-size:17px;color:var(--ink);margin:0}#extra select{width:auto}#extra a[aria-current]{background:none;color:var(--redtext)}#extra label:last-child{border:0}
+  #extra a,#extra label{display:flex;min-height:48px;align-items:center;justify-content:space-between;padding:0 4px;border-bottom:1px solid var(--soft);font-size:17px;color:var(--ink);margin:0}#extra select{width:auto}#extra a[aria-current]{background:none;color:var(--redtext)}#extra label:last-child{border:0}#extra .full:not([hidden]){display:flex;width:100%;min-height:48px;align-items:center;border:0;border-bottom:1px solid var(--soft);padding:0 4px;font-size:17px;background:none}
   input,select,button{font-size:16px}
   .front{aspect-ratio:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 0}.pn{position:relative;inset:auto;width:auto;height:50cqw}
   .p0{grid-column:1/3;height:auto;min-height:56cqw;clip-path:polygon(0 0,100% 0,100% 94%,0 100%)}.p0>img{width:38%;height:auto;object-fit:cover}.p0>div{padding:16px 14px 30px}.p0 h1{font-size:25px}.p0 p{font-size:15px}

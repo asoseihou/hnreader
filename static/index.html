@@ -4,6 +4,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>HN Reader</title>
 <link rel="icon" href="data:,">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/icone.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HN Reader">
 <link rel="stylesheet" href="/app.css">
 <script src="/web.js" defer></script>
 <script src="/tools.js" defer></script>
@@ -15,6 +19,7 @@
   <div id="extra">
     <a href="#/arquivos" class="app">Meus arquivos</a><a href="#/achar" class="app">Achar</a><a href="#/match">Match</a><a href="#/wrapped">Wrapped</a><a href="#/palavras" class="app">Palavras</a>
     <a href="#/celular" class="pc" hidden>Celular</a><a href="#/dados" class="pc" hidden>Backup</a>
+    <button class="full" hidden>Tela cheia</button>
     <label>Títulos <select id="names"><option value="romaji">romaji</option><option value="en">inglês</option><option value="ja">japonês (original)</option></select></label>
     <label>Luz <select data-light></select></label>
   </div>
@@ -30,6 +35,7 @@
     </select>
     <button id="shift" title="Corrige o par quando a capa é página única">Deslocar par</button>
     <button id="show" aria-pressed="false" title="Mostrar todo o texto (T)">Texto</button>
+    <button class="full" hidden>Tela cheia</button>
     <button id="hd" hidden title="Imagem original do MangaDex; desligado, usa a versão econômica">Alta qualidade</button>
     <label>Luz <select data-light></select></label>
     <label>Brilho <input id="glow" type="range" min="40" max="100" step="5"></label>
@@ -40,6 +46,12 @@
 <dialog id="alerts" aria-labelledby="alerts-title">
   <header><h2 id="alerts-title">Notificações</h2><button id="alerts-close" aria-label="Fechar">✕</button></header>
   <div id="alerts-body"></div>
+</dialog>
+<dialog id="install" aria-labelledby="install-title">
+  <h2 id="install-title">Abrir como aplicativo</h2>
+  <p>O iPhone não deixa um site ocupar a tela toda pelo Safari. Pela Tela de Início, ele abre sem as barras do navegador:</p>
+  <ol><li>No Safari, toque em <b>Compartilhar</b>. Se não aparecer, ele fica no botão <b>•••</b>.</li><li>Escolha <b>Adicionar à Tela de Início</b> e deixe <b>Abrir como App</b> ligado.</li><li>Abra pelo ícone novo. Talvez seja preciso entrar na conta mais uma vez.</li></ol>
+  <form method="dialog"><button class="go">Entendi</button></form>
 </dialog>
 <div id="pop" role="dialog" aria-label="Dicionário" hidden></div>
 <div id="flash" role="status" hidden></div>

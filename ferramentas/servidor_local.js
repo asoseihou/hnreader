@@ -2,7 +2,7 @@
 // Imita o que a Vercel faz: middleware, arquivos de static/ e as rotas de vercel.json.
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), conf = JSON.parse(fs.readFileSync(root + '/vercel.json', 'utf8'));
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 async function start({ port = 4181, data } = {}) {
   process.env.DATABASE_URL ||= 'banco-local-' + require('crypto').randomUUID();

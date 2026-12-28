@@ -635,6 +635,29 @@ $('paper').addEventListener('touchend',e=>{
   if(Math.abs(x)>50&&Math.abs(x)>2*Math.abs(y)){e.preventDefault();turn(x>0?1:-1)}
 })
 document.addEventListener('click',e=>{if(!e.target.closest('#pop,.block'))closePop();if(!e.target.closest('#nav')){$('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')}})
+// tela cheia: o iPhone só permite pelo ícone na Tela de Início, então lá o botão ensina o caminho
+const alone=matchMedia('(display-mode:standalone)').matches||navigator.standalone,canFull=document.documentElement.requestFullscreen&&document.fullscreenEnabled
+const fulls=document.querySelectorAll('.full')
+for(const b of fulls){
+  b.hidden=!WEB||!!alone&&!canFull
+  b.onclick=()=>{
+    if(!canFull)return $('install').showModal()
+    if(document.fullscreenElement)return document.exitFullscreen()
+    document.documentElement.requestFullscreen().then(()=>{if(book){prefs.bare=true;savePrefs();chrome();refit()}},()=>flash('O navegador não permitiu a tela cheia.'))
+  }
+}
+document.addEventListener('fullscreenchange',()=>{for(const b of fulls)b.textContent=document.fullscreenElement?'Sair da tela cheia':'Tela cheia'})
+// a tela não apaga durante a leitura; o navegador solta sozinho quando a aba some
+let awake,asking=false
+async function stayAwake(){
+  const want=()=>!$('reader').hidden&&document.visibilityState==='visible'
+  if(!want()){awake?.release();awake=null;return}
+  if(!navigator.wakeLock||asking||awake&&!awake.released)return
+  asking=true;awake=await navigator.wakeLock.request('screen').catch(()=>null);asking=false
+  if(!want())stayAwake()
+}
+document.addEventListener('visibilitychange',stayAwake)
+new MutationObserver(stayAwake).observe($('reader'),{attributeFilter:['hidden']})
 $('tune').onclick=()=>$('tune').setAttribute('aria-expanded',$('bar').classList.toggle('open'))
 $('more').onclick=()=>$('more').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
 document.querySelectorAll('.pc').forEach(a=>a.hidden=!['127.0.0.1','localhost'].includes(location.hostname))
