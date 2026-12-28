@@ -18,6 +18,9 @@ const SCHEMA = `do $$ begin
   create table if not exists geral(
     id serial primary key, de int not null references usuarios(id) on delete cascade, texto text not null, quando timestamptz not null default now(),
     nome_antes text); -- preenchido: não é mensagem, é troca do nome do chat (texto = nome novo)
+  -- mensagem apagada: o texto sai do banco e fica só o aviso. No geral, troca de nome "apagada" marca onde o chat foi limpo e guarda o nome atual
+  alter table mensagens add column if not exists apagada timestamptz;
+  alter table geral add column if not exists apagada timestamptz;
   create table if not exists geral_lida(usuario int primary key references usuarios(id) on delete cascade, ate int not null);
   create table if not exists admins(usuario int primary key references usuarios(id) on delete cascade); -- só se entra aqui pelo painel do Neon
   alter table usuarios add column if not exists senha_em int; -- quando a senha foi trocada: login feito antes disso não vale mais

@@ -8,7 +8,7 @@ const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o
 const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
 const FRESH = `m.quando > now() - interval '6 hours'`; // mensagem mais velha que isso não aparece e é apagada
 // Não lidas do chat geral, contadas até 10: a tela mostra "9+". Conta nova não recebe o passado como novidade.
-const UNREAD = `(select count(*)::int from (select 1 from geral g where g.nome_antes is null and g.de <> $1::int and g.id > coalesce((select ate from geral_lida where usuario = $1::int), 0)
+const UNREAD = `(select count(*)::int from (select 1 from geral g where g.nome_antes is null and g.apagada is null and g.de <> $1::int and g.id > coalesce((select ate from geral_lida where usuario = $1::int), 0)
   and g.quando > (select criado from usuarios where id = $1::int) limit 10) n)`;
 const int = v => Number.isInteger(v) && v >= 0 && v < 2 ** 31;
 
@@ -62,16 +62,25 @@ async function usage(list) {
   }
 }
 
+// Quem já está com a conversa aberta também recebe o que foi apagado há pouco.
+const GONE = `apagada > now() - interval '1 hour'`;
 // Conversa entre duas contas: só texto, some em 6 horas.
 async function chat(me, other, after) {
   const id = /^\d{1,9}$/.test(other || '') ? +other : 0, since = /^\d{1,9}$/.test(after || '') ? +after : 0;
   await db.query('update mensagens set lida = true where para = $1 and de = $2 and not lida', [me, id]);
   // volta 20 números: duas mensagens simultâneas podem ser gravadas fora de ordem; a tela ignora as repetidas
-  const rows = await db.query(`select id, de, texto, quando from (select m.id, m.de, m.texto, extract(epoch from m.quando)::float8 as quando from mensagens m
-    where ((m.de = $1 and m.para = $2) or (m.de = $2 and m.para = $1)) and m.id > $3 and ${FRESH} order by m.id desc limit 100) t order by id`, [me, id, Math.max(0, since - 20)]);
-  return rows.map(m => ({ id: m.id, minha: m.de === me, texto: m.texto, quando: m.quando }));
+  const rows = await db.query(`select id, de, texto, quando, apagada from (select m.id, m.de, m.texto, m.apagada is not null as apagada, extract(epoch from m.quando)::float8 as quando from mensagens m
+    where ((m.de = $1 and m.para = $2) or (m.de = $2 and m.para = $1)) and (m.id > $3 or m.${GONE}) and ${FRESH} order by m.id desc limit 100) t order by id`, [me, id, Math.max(0, since - 20)]);
+  return rows.map(m => ({ id: m.id, minha: m.de === me, texto: m.texto, quando: m.quando, apagada: m.apagada }));
+}
+// Cada um apaga só a própria; em conversa, a apagada deixa de contar como não lida.
+async function erase(table, me, id) {
+  if (!int(id)) throw db.fail('Mensagem inválida.', 400);
+  await db.query(`update ${table} set texto = '', apagada = now()${table === 'mensagens' ? ', lida = true' : ''} where id = $1 and de = $2 and apagada is null${table === 'geral' ? ' and nome_antes is null' : ''}`, [id, me]);
+  return { ok: true };
 }
 async function say(me, body) {
+  if (body?.apagar != null) return erase('mensagens', me, body.apagar);
   const text = typeof body?.texto === 'string' ? body.texto.trim() : '';
   if (!text || text.length > 500) throw db.fail('Escreva de 1 a 500 caracteres.', 400);
   if (!int(body.para) || body.para === me) throw db.fail('Conta inválida.', 400);
@@ -86,18 +95,19 @@ async function say(me, body) {
 
 // Chat geral: todas as contas, mensagens permanentes. Abre com as 50 últimas; "antes" busca as mais antigas.
 const NAME = `coalesce((select texto from geral where nome_antes is not null order by id desc limit 1), 'Chat geral')`;
-const LINE = `g.id, g.de, g.texto, g.nome_antes, extract(epoch from g.quando)::float8 as quando, u.nome, u.icone, u.foto_v`;
+const LINE = `g.id, g.de, g.texto, g.nome_antes, g.apagada is not null as apagada, extract(epoch from g.quando)::float8 as quando, u.nome, u.icone, u.foto_v`;
 async function general(me, q) {
   const n = v => /^\d{1,9}$/.test(v || '') ? +v : 0, before = n(q.antes), since = n(q.desde);
-  const rows = await db.query(`select * from (select ${LINE} from geral g join usuarios u on u.id = g.de where ${before ? 'g.id < $1' : 'g.id > $1'} order by g.id desc limit ${since ? 100 : 50}) t order by id`, [before || Math.max(0, since - 20)]);
+  const rows = await db.query(`select * from (select ${LINE} from geral g join usuarios u on u.id = g.de where ${before ? 'g.id < $1' : `(g.id > $1 or g.${GONE})`} order by g.id desc limit ${since ? 100 : 50}) t order by id`, [before || Math.max(0, since - 20)]);
   if (!before && rows.length) await db.query('insert into geral_lida values($1, $2) on conflict(usuario) do update set ate = excluded.ate where geral_lida.ate < excluded.ate', [me, rows.at(-1).id]);
   return rows.map(r => ({ ...r, minha: r.de === me }));
 }
 async function sayAll(me, body) {
-  if (body?.apagar != null) {
-    if (!int(body.apagar)) throw db.fail('Mensagem inválida.', 400);
-    await db.query('delete from geral where id = $1 and de = $2 and nome_antes is null', [body.apagar, me]);
-    return { ok: true };
+  if (body?.apagar != null) return erase('geral', me, body.apagar);
+  if (body?.limpar === true) {
+    await admin(me);
+    const [m] = await db.query(`with n as (select ${NAME} as nome), d as (delete from geral), g as (insert into geral(de, texto, nome_antes, apagada) select $1::int, nome, nome, now() from n returning *) select ${LINE} from g join usuarios u on u.id = g.de`, [me]);
+    return { ...m, minha: true };
   }
   const rename = body?.nome != null, text = rename ? (typeof body.nome === 'string' ? body.nome.replace(/\s+/g, ' ').trim() : '') : typeof body?.texto === 'string' ? body.texto.trim() : '';
   if (!text || text.length > (rename ? 30 : 500)) throw db.fail(rename ? 'O nome precisa ter de 1 a 30 caracteres.' : 'Escreva de 1 a 500 caracteres.', 400);
@@ -123,7 +133,7 @@ const self = async me => {
 };
 
 const summary = async me => (await db.query(`select ${UNREAD} as novas, coalesce((select ate from geral_lida where usuario = $1::int), 0) as lida, ${NAME} as nome,
-  (select u.nome || ': ' || left(g.texto, 80) from geral g join usuarios u on u.id = g.de where g.nome_antes is null order by g.id desc limit 1) as ultima`, [me]))[0];
+  (select u.nome || case when g.apagada is null then ': ' || left(g.texto, 80) else ' apagou uma mensagem' end from geral g join usuarios u on u.id = g.de where g.nome_antes is null order by g.id desc limit 1) as ultima`, [me]))[0];
 
 // O login é um cookie assinado que vale 30 dias; isto corta quem foi removido e os logins de antes de uma troca de senha. Guarda a resposta por 5 minutos para não consultar o banco a cada página.
 async function exists(me, since) {

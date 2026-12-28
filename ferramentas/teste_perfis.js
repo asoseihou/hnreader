@@ -136,7 +136,17 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await pg.query("update geral set quando = now() - interval '400 days'"); assert.equal((await room(ana)).length, 2); // permanente
   await pg.query(`insert into geral(de, texto) select ${bid}, 'm' || i from generate_series(1, 60) i`); assert.equal((await sum(ana)).novas, 10);
   { const last = await room(ana), old = await room(ana, '?antes=' + last[0].id); assert.equal(last.length, 50); assert.equal(old.length, 12); assert.equal(old.at(-1).id, last[0].id - 1); assert.equal(last.at(-1).texto, 'm60'); }
-  await send('/api/geral', ana, { apagar: said.id }); assert.ok(!(await room(ana, '?antes=30')).some(m => m.id === said.id));
+  // apagar tira o texto do banco e deixa só o aviso, para todos e também para quem já estava com o chat aberto
+  await send('/api/geral', ana, { apagar: said.id });
+  for (const q of ['?antes=30', '?desde=62']) { const m = (await room(beto, q)).find(m => m.id === said.id); assert.deepEqual([m.texto, m.apagada, m.minha], ['', true, false], q); }
+  assert.ok((await room(beto)).every(m => m.id === said.id || m.apagada === false));
+  { const x = await (await send('/api/geral', beto, { texto: 'ops' })).json(); await send('/api/geral', beto, { apagar: x.id }); assert.equal((await sum(ana)).ultima, 'Beto apagou uma mensagem'); assert.equal((await sum(ana)).novas, 0, 'apagada não é novidade'); }
+  { // conversa: só quem escreveu apaga, e deixa de contar como não lida
+    const x = await (await send('/api/chat', ana, { para: bid, texto: 'segredo' })).json(), n = await novas(beto);
+    await send('/api/chat', beto, { apagar: x.id }); assert.equal((await talk(ana, bid)).at(-1).texto, 'segredo'); assert.equal((await send('/api/chat', ana, { apagar: 'x' })).status, 400);
+    await send('/api/chat', ana, { apagar: x.id }); assert.equal(await novas(beto), n - 1);
+    const m = (await talk(beto, id, 9999)).find(m => m.id === x.id); assert.deepEqual([m.texto, m.apagada], ['', true]); assert.ok(!JSON.stringify((await pg.query('select * from mensagens')).rows).includes('segredo'));
+  }
   assert.equal((await sum(jar(await create('Eva')))).novas, 0); // conta nova não recebe o passado como novidade
 
   // foto: só imagem pequena
@@ -195,6 +205,11 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await send('/api/geral', leo, { texto: 'vou sair' }); await send('/api/chat', leo, { para: +id, texto: 'tchau' }); await send('/api/sync', leo, { since: 0, rows: [['mal:2', 0, { p: { updated: 5 } }]] });
   assert.equal((await adm(ana)).status, 403); assert.equal((await adm(ana, { id: leoId, nome: 'Leo' })).status, 403); assert.equal((await me(ana)).admin, false);
   await pg.query("insert into admins select id from usuarios where nome = 'Ana'"); assert.equal((await me(ana)).admin, true);
+  // limpar o chat geral: só quem administra; somem mensagens e avisos, e o nome fica
+  assert.equal((await send('/api/geral', beto, { limpar: true })).status, 403); assert.ok((await room(beto)).length > 1);
+  { const m = await (await send('/api/geral', ana, { limpar: true })).json(), left = await room(beto); assert.deepEqual([left.length, left[0].id, left[0].apagada, !!left[0].nome_antes], [1, m.id, true, true]); }
+  { const s = await sum(beto); assert.deepEqual([s.nome, s.ultima, s.novas], ['Chat global', null, 0]); }
+  await send('/api/geral', beto, { texto: 'recomeço' }); assert.equal((await sum(ana)).novas, 1); assert.equal((await room(ana)).length, 2);
   assert.ok((await (await adm(ana)).json()).some(u => u.nome === 'Leo' && u.lidos === 1)); assert.equal((await adm(leo)).status, 403);
   assert.equal((await adm(ana, { id: leoId, nome: 'Beto' })).status, 409); assert.equal((await adm(ana, { id: +id, nome: 'Ana' })).status, 409); assert.equal((await adm(ana, { id: 'x', nome: 'Leo' })).status, 400);
   assert.equal((await adm(ana, { id: leoId, nome: 'Leo' })).status, 200);

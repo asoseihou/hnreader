@@ -74,7 +74,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()})
   function talk(u){
     const ticket=opened=Symbol(),all=u.geral,path=all?'/api/geral':'/api/chat',title=u.nome,label=all?'Mensagem para todos':'Mensagem para '+u.nome
-    let msgs=[],last=0,moved=Date.now(),timer,busy=false,older=false,line=false
+    let msgs=[],last=0,wiped=0,moved=Date.now(),timer,busy=false,older=false,line=false
     const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('textarea',{rows:1,maxLength:500,placeholder:label,autocomplete:'off'}),go=el('button',{className:'go'},...drawn('Enviar','M3 20.500 21.500 12 3 3.500V10l12 2-12 2z'))
     go.setAttribute('aria-label','Enviar');log.setAttribute('role','log');log.setAttribute('aria-label',title);input.setAttribute('aria-label',label);err.setAttribute('role','alert')
     const day=m=>new Date(m.quando*1000).toDateString()
@@ -82,16 +82,17 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     // a mensagem e o que vem antes dela: dia, "novas mensagens" e o nome de quem começou a falar
     const nodes=(m,prev)=>{
       const out=[],text=[m.texto,el('small',{textContent:new Date(m.quando*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})})]
-      let first=!prev||prev.nome_antes||prev.de!==m.de||prev.minha!==m.minha
+      let first=!prev||prev.nome_antes||prev.apagada||prev.de!==m.de||prev.minha!==m.minha
       if(!prev||day(prev)!==day(m)){out.push(el('div',{className:'day',textContent:dayName(m)}));first=true}
       if(m.nome_antes){out.push(el('div',{className:'sys'},el('b',{textContent:m.nome}),' mudou o nome de ',el('b',{textContent:m.nome_antes}),' para ',el('b',{textContent:m.texto})));return out}
+      if(m.apagada){out.push(el('div',{className:'gone',textContent:(m.minha?'Você':all?m.nome:u.nome)+' apagou uma mensagem'}));return out}
       if(all&&u.novas0&&u.lida&&!line&&!m.minha&&m.id>u.lida){line=true;first=true;out.push(el('div',{className:'novas',textContent:'Novas mensagens'}))}
       const n=el('div',{className:'m'+(m.minha?' mine':all?'':' one')+(first?' first':'')})
       if(all&&!m.minha&&first){const a=el('button',{className:'av',onclick:()=>person(m.de)},face({id:m.de,icone:m.icone,foto_v:m.foto_v}));a.setAttribute('aria-label','Perfil de '+m.nome);n.append(a,el('span',{className:'who',textContent:m.nome}))}
-      const t=el(all&&m.minha?'button':'div',{className:'t'},...text)
-      if(all&&m.minha)t.onclick=()=>{
+      const t=el(m.minha?'button':'div',{className:'t'},...text)
+      if(m.minha)t.onclick=()=>{
         const had=n.querySelector('.del');if(had)return had.remove()
-        const b=el('button',{className:'del',textContent:'Apagar mensagem',onclick:async()=>{b.disabled=true;err.textContent='';try{await send(path,{apagar:m.id});msgs=msgs.filter(x=>x!==m);paint()}catch(e){err.textContent=e.message;b.disabled=false}}});n.append(b)
+        const b=el('button',{className:'del',textContent:'Apagar mensagem',onclick:async()=>{b.disabled=true;err.textContent='';try{await send(path,{apagar:m.id});add([{...m,texto:'',apagada:true}])}catch(e){err.textContent=e.message;b.disabled=false}}});n.append(b)
       }
       n.append(t);return [...out,n]
     }
@@ -101,10 +102,15 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     }
     async function past(e){
       e.target.disabled=true
-      try{const list=await call(path+'?antes='+msgs[0].id);if(!live())return;const h=log.scrollHeight-log.scrollTop;older=list.length===50;msgs=[...list,...msgs];paint();log.scrollTop=log.scrollHeight-h}catch(x){err.textContent=x.message;e.target.disabled=false}
+      try{const got=await call(path+'?antes='+msgs[0].id),list=got.filter(m=>m.id>wiped&&!(m.nome_antes&&m.apagada));if(!live())return;const h=log.scrollHeight-log.scrollTop;older=got.length===50;msgs=[...list,...msgs];paint();log.scrollTop=log.scrollHeight-h}catch(x){err.textContent=x.message;e.target.disabled=false}
     }
-    const add=list=>{
-      const have=new Set(msgs.map(m=>m.id)),fresh=list.filter(m=>!have.has(m.id)),low=log.scrollHeight-log.scrollTop-log.clientHeight<60
+    const add=rows=>{
+      const low=log.scrollHeight-log.scrollTop-log.clientHeight<60,at=log.scrollTop,mark=rows.filter(m=>m.nome_antes&&m.apagada).at(-1)
+      let redo=false
+      if(mark?.id>wiped){wiped=mark.id;last=Math.max(last,wiped);older=false;msgs=msgs.filter(m=>m.id>wiped);redo=true} // quem administra limpou o chat
+      const list=rows.filter(m=>m.id>wiped),have=new Map(msgs.map(m=>[m.id,m])),fresh=list.filter(m=>!have.has(m.id)&&!(m.apagada&&m.id<msgs[0]?.id))
+      for(const m of list)if(m.apagada&&have.get(m.id)?.apagada===false){Object.assign(have.get(m.id),m);redo=true}
+      if(redo){paint();log.scrollTop=low?log.scrollHeight:at}
       if(!fresh.length){if(!msgs.length)paint();return}
       const prev=msgs.at(-1);moved=Date.now();msgs=[...msgs,...fresh].sort((a,b)=>a.id-b.id);last=msgs.at(-1).id
       const renamed=fresh.filter(m=>m.nome_antes).at(-1);if(renamed){u.nome=renamed.texto;if(!top.querySelector('form'))name()}
@@ -136,7 +142,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     const form=el('form',{onsubmit:async e=>{
       e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
       go.disabled=true;err.textContent='';if(touch.matches)input.blur() // fecha o teclado do celular
-      try{add([await send(path,all?{texto}:{para:u.id,texto})]);input.value='';grow();log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
+      try{add([{apagada:false,...await send(path,all?{texto}:{para:u.id,texto})}]);input.value='';grow();log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
       go.disabled=false;if(!touch.matches)input.focus()
     }},input,go)
     // o nome do chat geral: qualquer pessoa muda, e a troca aparece na conversa
@@ -144,7 +150,13 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     function name(){
       const h=el('h2',{textContent:u.nome});if(!all)return top.replaceChildren(h,shut)
       const pen=pencil('Mudar o nome do chat',edit)
-      top.replaceChildren(el('div',{className:'nm'},h,pen),shut);log.setAttribute('aria-label',u.nome);box.setAttribute('aria-label',u.nome)
+      const wipe=me?.admin&&el('button',{className:'wipe',textContent:'Limpar',onclick:async()=>{
+        if(!confirm('Limpar o chat para todos? Somem todas as mensagens e os avisos de troca de nome. O nome do chat continua. Não dá para desfazer.'))return
+        wipe.disabled=true;err.textContent='';try{add([await send(path,{limpar:true})]);flash('Chat limpo')}catch(e){err.textContent=e.message}
+        wipe.disabled=false
+      }})
+      wipe&&wipe.setAttribute('aria-label','Limpar o chat para todos')
+      top.replaceChildren(el('div',{className:'nm'},h,pen),...(wipe?[wipe]:[]),shut);log.setAttribute('aria-label',u.nome);box.setAttribute('aria-label',u.nome)
     }
     function edit(){
       const field=el('input',{value:u.nome,maxLength:30,autocomplete:'off',enterKeyHint:'done'}),save=el('button',{className:'go',textContent:'Salvar'}),back=()=>{name();top.querySelector('.pen').focus()}
