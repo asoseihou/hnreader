@@ -116,11 +116,20 @@ if(account){
   const soon=(ms=3000)=>{if(timer&&due<=Date.now()+ms)return;clearTimeout(timer);due=Date.now()+ms;timer=setTimeout(()=>sync().catch(()=>{}),ms)}
   function count(k,bytes,n){const v=used.get(k)||[0,0];used.set(k,[v[0]+bytes,v[1]+n])}
   // Consumo por fonte: tamanho do que veio da rede; o que saiu do cache não conta.
+  // O Safari esconde o tamanho das imagens de outro endereço (devolve tudo zero): ali vale a média medida por página.
+  // shortcut: média fixa, e página reaberta no mesmo dia depois de fechar o app conta de novo; trocar se o Safari passar a informar o tamanho
+  const guessed=new Set()
+  function weigh(e,eco,source){
+    if(e.responseStatus>=400||e.encodedBodySize>e.transferSize)return 0 // falhou, ou veio do cache (inteira ou só confirmada)
+    if(e.transferSize)return e.transferSize
+    if(!/^Apple/.test(navigator.vendor)||guessed.has(e.name))return 0
+    guessed.add(e.name);return eco?220e3:source==='mangadex'?700e3:265e3
+  }
   try{new PerformanceObserver(l=>{for(const e of l.getEntries()){
-    if(!e.transferSize||e.responseStatus>=400)continue // página que falhou não conta
-    const u=new URL(e.name),own=u.origin===location.origin
-    if(own&&u.pathname==='/page')count((u.searchParams.get('source')||'').toLowerCase()+' vercel',e.transferSize,1)
-    else if(!own&&u.searchParams.has('c'))count(((u.searchParams.get('src')||'mangadex').toLowerCase())+' cloudflare',e.transferSize,1)
+    const u=new URL(e.name),own=u.origin===location.origin,q=u.searchParams
+    if(own?u.pathname!=='/page':!q.has('c'))continue
+    const source=(q.get(own?'source':'src')||(own?'':'mangadex')).toLowerCase(),bytes=weigh(e,q.get('eco')==='1',source)
+    if(bytes)count(source+(own?' vercel':' cloudflare'),bytes,1)
   }}).observe({type:'resource',buffered:true})}catch{}
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState==='hidden')setTimeout(()=>{if(pending(read()).length)sync(true).catch(()=>{})})

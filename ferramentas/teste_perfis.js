@@ -37,13 +37,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
   // cada aparelho é um navegador de mentira rodando static/web.js
   const code = fs.readFileSync(__dirname + '/../static/web.js', 'utf8');
-  function device(cookie, stored = {}) {
+  function device(cookie, stored = {}, vendor = 'Google Inc.') {
     const box = new Map(Object.entries(stored)), uid = /leitor_web=(\d+)/.exec(cookie)[1], hide = [];
     const node = () => ({ append() {} });
     const w = { console, setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return t; }, clearTimeout, URL, URLSearchParams, Date, JSON, Math, location: { hash: '#/x', origin: url }, route() {},
       localStorage: { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v), removeItem: k => box.delete(k) },
       document: { cookie: 'leitor_web=' + uid, visibilityState: 'visible', addEventListener: (n, f) => hide.push(f), head: node(), createElement: node }, addEventListener() {}, offline: false,
       call: async (path, o = {}) => { if (w.offline) throw Error('sem rede'); const r = await fetch(url + path, { ...o, headers: { ...o.headers, cookie } }), v = await r.json(); if (!r.ok) throw Error(v.error); return v; } };
+    w.navigator = { vendor }; w.PerformanceObserver = class { constructor(f) { w.measure = list => f({ getEntries: () => list }); } observe() {} };
     w.window = w; vm.runInNewContext(code, w);
     assert.ok(!('count' in w) && !('sync' in w), 'web.js não pode criar nomes globais');
     const data = () => JSON.parse(box.get('leitor_dados:' + uid) || '{}');
@@ -161,6 +162,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   // consumo
   await send('/api/sync', ana, { since: 0, rows: [], uso: [['mangadex', 'cloudflare', 1024000, 10], ['x y', 'vercel', 1, 1]] });
   assert.deepEqual((await (await get('/api/uso', ana)).json()).map(r => [r.fonte, r.paginas, r.kb_por_pagina]), [['mangadex', 10, 100]]);
+  { // o Safari não informa o tamanho: a página conta uma vez, pela média; no Chrome tudo zero é falha, e cache nunca conta
+    const page = (q, transferSize = 0, encodedBodySize = 0, responseStatus = 0) => ({ name: 'https://img.exemplo/?' + q, transferSize, encodedBodySize, responseStatus });
+    const list = [page('c=a&n=1&src=mangapill'), page('c=a&n=1&src=mangapill'), page('c=a&n=2&src=mangapill'), page('c=b&n=1&eco=1'), page('c=k&n=1&src=mangakatana', 320, 90000), page('c=k&n=2&src=mangakatana', 0, 90000), page('c=k&n=3&src=mangakatana', 500, 200, 502), page('x=1'), page('c=w&n=1&src=weebcentral', 50300, 50000)];
+    const total = async () => Object.fromEntries((await (await get('/api/uso', ana)).json()).map(r => [r.fonte, [r.bytes, r.paginas]]));
+    const chrome = device(ana), iphone = device(ana, {}, 'Apple Computer, Inc.');
+    chrome.w.measure(list); await chrome.sync(); assert.deepEqual(await total(), { mangadex: [1024000, 10], weebcentral: [50300, 1] });
+    iphone.w.measure(list); await iphone.sync(); assert.deepEqual(await total(), { mangadex: [1244000, 11], weebcentral: [100600, 2], mangapill: [530000, 2] });
+  }
 
   // servidor de imagens: link do site abre; adulterado, vencido ou sem assinatura não
   process.env.IMG_URL = 'https://img.example'; process.env.IMG_KEY = 'chave-de-teste';
