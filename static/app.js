@@ -46,7 +46,7 @@ async function route(){
   const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
   let parts;try{parts=path.split('/').map(decodeURIComponent)}catch{parts=['']}
   const page=pages[parts[0]]||explore,reading=page===readOnline||page===readExt||page===readLocal
-  $('reader').hidden=!reading;$('nav').hidden=$('view').hidden=reading
+  $('reader').hidden=!reading;if(!reading)pool.clear();$('nav').hidden=$('view').hidden=reading
   for(const a of $('nav').querySelectorAll('a'))a.toggleAttribute('aria-current',a.hash===(parts[0]?'#/'+parts[0]:'#/'))
   $('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')
   if(!reading)$('view').replaceChildren(el('p',{textContent:'Carregando…'}))
@@ -409,7 +409,7 @@ async function readOnline(signal,[source,id,lang,chapter]){
   if(canon&&!prefs.only)for(const c of all)if(c.canon===canon){add(at0(c.source,c.id));for(const o of c.others||[])add(at0(o.source,o.id))}
   let chosen=null,info=null,fail=[]
   for(const x of cands){
-    try{const got=await api('/api/pages',{source:x.source,chapter:x.id},signal);if(!got.count)throw Error('Capítulo sem páginas.');chosen=x;info=got;break}
+    try{const got=await pagesOf(x.source,x.id);if(!got.count)throw Error('Capítulo sem páginas.');chosen=x;info=got;break}
     catch(e){if(signal.aborted)return;fail.push(`${sources?.[x.source]||x.source}: ${e.message}`)}
   }
   if(signal.aborted)return
@@ -426,7 +426,7 @@ async function readExt(signal,[source,id,chapter]){
   start({title:'Carregando…',back:link('ext',source,id)})
   const key='ext:'+source+':'+id
   const [m,list,info,p]=await Promise.all([api('/api/ext',{source,id},signal),api('/api/chapters',{source,ref:id,lang:extLang(source)},signal),
-    api('/api/pages',{source,chapter},signal),api('/api/progress',{key},signal)])
+    pagesOf(source,chapter),api('/api/progress',{key},signal)])
   if(signal.aborted)return
   const i=list.findIndex(c=>c.id===chapter),c=list[i]
   open({key,source,chapter,lang:c?.lang||'en',label:c?chapterLabel(c):'Capítulo',title:(m.title||id)+` (${[c?.by,sources?.[source]||source].filter(Boolean).join(', ')})`,back:link('ext',source,id),
@@ -456,23 +456,52 @@ function open(b,p){
   $('hd').hidden=!WEB||b.source!=='mangadex';$('hd').setAttribute('aria-pressed',highRes(b.img))
   if(b.id&&$('show').hidden)flash('Este volume ainda não tem OCR.')
   at=p&&(p.canon&&b.canon?p.canon===b.canon:p.chapter===b.chapter)?Math.min(p.page,b.pages.length-1):0
-  layout()
+  half=0;layout()
 }
+const small=matchMedia('(max-width:760px)')
 const mode=()=>prefs.modes?.[book.key]||(book.scroll?'scroll':prefs.mode||'single')
 const odd=()=>prefs.shift?.[book.key]?0:1 // capa sozinha na página dupla
 const count=()=>mode()==='double'&&at>=odd()?2:1
+// só no celular: 1 é a segunda metade de uma página dupla dividida, que começa pela direita
+let half=0
+const cut=()=>small.matches?+prefs.cut||0:0 // parte cortada de cada lado
+const splits=(w,h)=>small.matches&&!!prefs.split&&mode()==='single'&&w>h*1.1&&$('paper').clientHeight>$('paper').clientWidth
+const splitNow=()=>{const i=$('paper').querySelector('.page img');return !!i&&splits(i.naturalWidth,i.naturalHeight)}
+// Páginas já baixadas ficam prontas para virar sem piscar.
+const pool=new Map()
+function ready(p,decode){
+  let i=pool.get(p.src);if(i&&i.complete&&!i.naturalWidth)i=null // falhou: tenta de novo
+  if(!i){i=new Image();i.alt='';i.src=p.src}
+  pool.delete(p.src);pool.set(p.src,i);while(pool.size>10)pool.delete(pool.keys().next().value)
+  if(decode)i.decode?.().catch(()=>{})
+  return i
+}
+// A lista de páginas de um capítulo vale por 10 minutos: o próximo já chega pronto quando o atual termina.
+const lists=new Map()
+function pagesOf(source,chapter){
+  const k=source+'\0'+chapter,hit=lists.get(k);if(hit&&hit.until>Date.now())return hit.got
+  const got=api('/api/pages',{source,chapter});if(lists.size>20)lists.clear()
+  lists.set(k,{got,until:Date.now()+600e3});got.catch(()=>lists.delete(k));return got
+}
+function prepareNext(){
+  const next=book.index>=0&&book.list[book.index+1];if(!next||book.ahead||at<book.pages.length-4)return
+  book.ahead=true;const p=next[0].slice(2).split('/').map(decodeURIComponent),source=p[1],chapter=p.at(-1)
+  pagesOf(source,chapter).then(i=>{if(i.count&&!$('reader').hidden)pageList(i,source,chapter).slice(0,2).forEach(x=>ready(x,true))}).catch(()=>{})
+}
 const pairStart=i=>mode()!=='double'?i:i<odd()?0:i-(i-odd())%2
 
 function layout(){
   watcher?.disconnect();const scroll=mode()==='scroll'
-  $('reader').classList.toggle('scroll',scroll);$('mode').value=mode()
+  $('reader').classList.toggle('scroll',scroll);$('reader').classList.toggle('cut',!!cut());$('mode').value=mode()
   if(!scroll)return draw()
   closePop();$('shift').hidden=true
   const els=book.pages.map(p=>render(p,true));$('paper').replaceChildren(...els)
   const paper=$('paper'),target=els[at],img=target.querySelector('img')
   target.scrollIntoView();const top=paper.scrollTop
   // a página atual é a que cruza o meio da tela
-  watcher=new IntersectionObserver(es=>{const e=es.find(e=>e.isIntersecting);if(e){at=els.indexOf(e.target);moved()}},{root:$('paper'),rootMargin:'-50% 0px -50% 0px'})
+  watcher=new IntersectionObserver(es=>{const e=es.find(e=>e.isIntersecting);if(e){at=els.indexOf(e.target);soonest();moved()}},{root:$('paper'),rootMargin:'-50% 0px -50% 0px'})
+  const soonest=()=>els.slice(at,at+4).forEach(e=>{const i=e.querySelector('img');if(i)i.loading='eager'}) // as próximas não esperam chegar perto
+  soonest()
   // Só acompanha a rolagem com a página pronta: antes disso as alturas mudam e a posição salva escorregaria.
   const watch=()=>{
     if(!target.isConnected)return
@@ -487,16 +516,17 @@ function draw(){
   const pages=book.pages.slice(at,at+count())
   $('paper').replaceChildren(...pages.map(p=>render(p)))
   $('shift').hidden=mode()!=='double'
-  for(const p of book.pages.slice(at+pages.length,at+pages.length+4))new Image().src=p.src
+  book.pages.slice(at+pages.length,at+pages.length+4).forEach((p,i)=>ready(p,i<pages.length))
   moved();textMode()
 }
 function textMode(){$('show').setAttribute('aria-pressed',!!prefs.show);$('paper').classList.toggle('show',!!prefs.show)}
 function moved(){
   const last=Math.min(at+count(),book.pages.length)
-  $('pos').textContent=`${at+1}${last>at+1?'–'+last:''} / ${book.pages.length}`
+  $('pos').textContent=`${at+1}${last>at+1?'–'+last:splitNow()?half?'b':'a':''} / ${book.pages.length}`
   $('seek').value=at+1;$('seek').dir=mode()==='scroll'?'ltr':'rtl'
   $('prev').disabled=!at&&book.index<=0
   $('next').disabled=last>=book.pages.length&&!(book.index>=0&&book.index+1<book.list.length)
+  prepareNext()
   dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(saveProgress,700)
 }
 function saveProgress(keepalive=false){
@@ -508,19 +538,22 @@ function saveProgress(keepalive=false){
 function leave(){saveProgress();watcher?.disconnect();closePop();book=null}
 
 function render(p,lazy=false){
-  const page=el('div',{className:'page'}),img=el('img',{alt:'',loading:lazy?'lazy':'eager'})
+  const page=el('div',{className:'page'}),img=lazy?el('img',{alt:'',loading:'lazy'}):ready(p)
   const fit=()=>{ // cabe na altura e na parte que lhe cabe da largura
     if(!book)return
-    if(mode()==='scroll'){page.style.cssText=p.w?`aspect-ratio:${p.w}/${p.h};container-type:size;min-height:0`:img.naturalWidth?'min-height:0':'';return}
-    const r=(p.w||img.naturalWidth)/(p.h||img.naturalHeight);if(!r)return
+    const c=cut(),w=p.w||img.naturalWidth,t=p.h||img.naturalHeight
+    if(mode()==='scroll'){page.style.cssText=c&&w&&w<t?`aspect-ratio:${w*(1-2*c)}/${t};min-height:0`:p.w?`aspect-ratio:${p.w}/${p.h};container-type:size;min-height:0`:img.naturalWidth?'min-height:0':'';return}
+    let r=w/t;if(!r)return
+    if(splits(w,t)){r/=2;img.style.objectPosition=half?'left':'right'}else{img.style.objectPosition='';if(r<1)r*=1-2*c}
     const h=Math.min($('paper').clientHeight,$('paper').clientWidth/count()/r)
     page.style.height=h+'px';page.style.width=h*r+'px'
   }
-  page.fit=fit;img.onload=fit
+  page.fit=fit;img.onload=()=>{fit();if(splitNow())moved()}
   img.onerror=()=>{
     if(p.alt&&!img.dataset.alt){img.dataset.alt='1';img.src=p.alt;return} // servidor de imagens fora: vem pela Vercel
     const f=el('div',{className:'fail'},el('button',{textContent:'Página falhou. Tentar de novo',onclick:()=>{f.replaceWith(img);img.src=p.src+'&t='+Date.now()}}));img.replaceWith(f)}
-  img.src=p.src;page.append(img)
+  if(lazy)img.src=p.src
+  page.append(img)
   p.blocks.forEach(b=>{
     const [x0,y0,x1,y1]=b.box
     const d=el('div',{className:'block'+(b.vertical?' v':''),lang:'ja'},...b.lines.map(l=>el('span',{textContent:l})))
@@ -528,15 +561,16 @@ function render(p,lazy=false){
     d.onclick=e=>word(e,d,b,p)
     page.append(d)
   })
-  requestAnimationFrame(fit)
+  fit();requestAnimationFrame(fit)
   return page
 }
-function jump(i){at=i;if(mode()==='scroll')$('paper').children[at].scrollIntoView();else draw()}
+function jump(i,h=0){at=i;half=h;if(mode()==='scroll')$('paper').children[at].scrollIntoView();else draw()}
 function turn(d){
   if(!book)return
+  if(splitNow()&&half!==(d>0?1:0)){half=d>0?1:0;refit();return moved()}
   const n=d>0?at+count():pairStart(at-1)
   if(d>0?n<book.pages.length:at>0){
-    jump(n)
+    jump(n);if(d<0&&splitNow()){half=1;refit();moved()}
   }else{const c=book.index>=0&&book.list[book.index+d];if(c)location.hash=c[0]}
 }
 
@@ -601,13 +635,14 @@ $('show').onclick=toggleText
 $('hd').onclick=()=>{if(book){prefs.hd=!highRes(book.img);savePrefs();route()}}
 $('mode').onchange=()=>{if(book)setMode($('mode').value);$('mode').blur()}
 $('chapter').onchange=()=>{location.hash=$('chapter').value;$('chapter').blur()}
+for(const k of ['cut','split','tap']){$(k).value=prefs[k]||'';$(k).onchange=()=>{prefs[k]=$(k).value;savePrefs();half=0;if(book)layout();$(k).blur()}}
 $('shift').onclick=()=>{(prefs.shift??={})[book.key]=!prefs.shift[book.key];savePrefs();draw()}
 // luz: a interface e a página mudam juntas; "auto" segue o aparelho
-const LIGHTS={claro:'claro',papel:'papel (descansa a vista)',noite:'noite',auto:'igual ao aparelho'},dark=matchMedia('(prefers-color-scheme:dark)'),small=matchMedia('(max-width:760px)')
+const LIGHTS={claro:'claro',papel:'papel (descansa a vista)',noite:'noite',auto:'igual ao aparelho'},dark=matchMedia('(prefers-color-scheme:dark)')
 function light(){
   const v=prefs.light||'claro',glow=prefs.glow||100
   document.documentElement.dataset.luz=v==='auto'?dark.matches?'noite':'claro':v
-  document.documentElement.style.setProperty('--glow',glow/100);$('glow').value=glow
+  document.documentElement.style.setProperty('--glow',glow/100);document.documentElement.toggleAttribute('data-escuro',glow<100);$('glow').value=glow
   document.querySelectorAll('[data-light]').forEach(s=>s.value=v)
 }
 document.querySelectorAll('[data-light]').forEach(s=>{s.append(...Object.entries(LIGHTS).map(([v,t])=>new Option(t,v)));s.onchange=()=>{prefs.light=s.value;savePrefs();light();s.blur()}})
@@ -624,7 +659,8 @@ $('paper').addEventListener('click',e=>{
   if(!book||zoomed()||String(getSelection())||e.target.closest('.block,button'))return
   if(!$('pop').hidden)return // este toque só fecha o dicionário
   const x=e.clientX/innerWidth
-  if(mode()!=='scroll'&&x<.35)turn(1);else if(mode()!=='scroll'&&x>.65)turn(-1)
+  const side=mode()==='scroll'?0:x<.35?1:x>.65?-1:0,tap=small.matches?prefs.tap:''
+  if(side&&tap!=='gesto')turn(tap==='mao'?1:side)
   else{prefs.bare=!prefs.bare;savePrefs();chrome();refit()}
 })
 let touch
