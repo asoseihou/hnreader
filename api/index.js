@@ -1,6 +1,6 @@
 const url = require('url');
 const auth = require('./_auth');
-const catalog = require('./_catalog');
+const catalog = () => require('./_catalog'); // abrir custa cerca de meio segundo de processamento: só quando a rota precisa
 const users = require('./_users');
 const images = require('./_images');
 const dex = require('./_dex');
@@ -173,7 +173,7 @@ module.exports = async function handler(req, res) {
         const queryText = String(q.q || '').trim();
         const source = String(q.source || '').trim().toLowerCase();
         if (!source || source === 'mangadex') {
-          return res.status(200).json(catalog.search({ q: queryText, type: q.type, status: q.status, order: q.order, page: parseInt(q.page, 10), genres: [q.genre || []].flat() }));
+          return res.status(200).json(catalog().search({ q: queryText, type: q.type, status: q.status, order: q.order, page: parseInt(q.page, 10), genres: [q.genre || []].flat() }));
         }
         if (!queryText) {
           return res.status(200).json({ total: POPULAR_MANGA.length, page: 0, size: POPULAR_MANGA.length, rows: POPULAR_MANGA });
@@ -211,7 +211,7 @@ module.exports = async function handler(req, res) {
       }
 
       case '/api/chapters-all': {
-        const m = catalog.one(q.id);
+        const m = catalog().one(q.id);
         if (!m) return res.status(404).json({ error: 'Título não encontrado' });
         const wantLang = String(q.lang || '').trim().toLowerCase() || 'en';
         const fill = q.fill !== '0';
@@ -237,7 +237,7 @@ module.exports = async function handler(req, res) {
         const id = String(q.id || '').trim();
         if (!id) return res.status(400).send('Falta id');
         if (/^\d+$/.test(id) && (!source || source === 'mangadex')) {
-          const mal = /^(https:\/\/cdn\.myanimelist\.net\/.+)\.(\w+)$/.exec(catalog.one(id)?.cover || '');
+          const mal = /^(https:\/\/cdn\.myanimelist\.net\/.+)\.(\w+)$/.exec(catalog().one(id)?.cover || '');
           if (!mal) return res.status(404).send('Capa não encontrada');
           // a mesma capa, do mesmo tamanho, pesa cerca de 70% menos em WebP
           const get = ext => fetch(`${mal[1]}${q.g === '1' ? 'l' : ''}.${ext}`, { signal: AbortSignal.timeout(6000) });
@@ -291,19 +291,19 @@ module.exports = async function handler(req, res) {
 
       case '/api/facets':
         res.setHeader('Cache-Control', 'private, max-age=86400');
-        return res.status(200).json(catalog.facets());
+        return res.status(200).json(require('./_filtros.json'));
 
       case '/api/manga': {
-        const m = catalog.one(q.id);
+        const m = catalog().one(q.id);
         return m ? res.status(200).json(m) : res.status(404).json({ error: 'Título não encontrado' });
       }
 
       // Títulos e capas para a estante, o histórico e o Wrapped, que ficam no navegador.
       case '/api/catalog':
-        return res.status(200).json(catalog.many(String(q.ids || '').split(',')));
+        return res.status(200).json(catalog().many(String(q.ids || '').split(',')));
 
       case '/api/ref': {
-        const m = catalog.one(q.id);
+        const m = catalog().one(q.id);
         return m ? res.status(200).json({ ref: await dex.find(m) }) : res.status(404).json({ error: 'Título não encontrado' });
       }
 
@@ -311,7 +311,7 @@ module.exports = async function handler(req, res) {
         return res.status(200).json(await dex.releases(String(q.refs || '').split(',').filter(Boolean)));
 
       case '/api/match':
-        return res.status(200).json(req.method === 'POST' ? catalog.recommend(req.body?.picks, req.body?.known) : catalog.pairs());
+        return res.status(200).json(req.method === 'POST' ? catalog().recommend(req.body?.picks, req.body?.known) : catalog().pairs());
 
       default:
         return res.status(404).json({ error: `Rota não encontrada: ${pathname}` });

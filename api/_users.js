@@ -1,6 +1,6 @@
 // Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
 const db = require('./_db');
-const catalog = require('./_catalog');
+const catalog = () => require('./_catalog'); // só quando houver título para mostrar
 const { limit, newCode, alive, named: readName, BAD_NAME } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
@@ -17,7 +17,9 @@ const kind = b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.to
 
 // Título e capa vêm do catálogo; o banco guarda só o identificador.
 function named(rows) {
-  const info = new Map(catalog.many(rows.filter(r => r.key?.startsWith('mal:')).map(r => r.key.slice(4))).map(m => [m.id, m]));
+  const ids = rows.filter(r => r.key?.startsWith('mal:')).map(r => r.key.slice(4));
+  if (!ids.length) return rows;
+  const info = new Map(catalog().many(ids).map(m => [m.id, m]));
   return rows.map(r => { const m = r.key?.startsWith('mal:') && info.get(+r.key.slice(4)); return m ? { ...r, title: m.title, title_en: m.title_en, title_ja: m.title_ja, cover: m.cover } : r; });
 }
 const PUBLIC = `u.id, u.nome, u.icone, u.foto_v, case when u.mostra_online then extract(epoch from now() - u.visto)::int end as visto`;

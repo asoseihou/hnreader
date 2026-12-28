@@ -27,6 +27,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert.equal((await form('/api/auth', { nome: 'ana', senha: 'senha-longa-1' })).status, 303);
   assert.equal((await form('/api/auth', { nome: 'ana', senha: 'errada-mesmo' })).status, 401);
   assert.ok(!JSON.stringify((await pg.query('select * from usuarios')).rows).includes('senha-longa-1'));
+  // conta, chat, sincronização e filtros não abrem o catálogo; a busca abre, e os filtros prontos batem com ele
+  const opened = () => !!require.cache[require.resolve('../api/_catalog')];
+  for (const p of ['/api/me', '/api/geral', '/api/social']) assert.equal((await get(p, ana)).status, 200, p);
+  assert.equal((await send('/api/sync', ana, { since: 0, rows: [] })).status, 200);
+  const filters = await (await get('/api/facets', ana)).json(); assert.equal(opened(), false);
+  assert.ok((await (await get('/api/search?q=berserk', ana)).json()).total > 0); assert.equal(opened(), true);
+  assert.deepEqual(filters, require('../api/_catalog').facets());
   // sessão adulterada, vencida ou assinada com o convite não entra
   const [, id, exp, sig] = /leitor_auth=(\d+)\.(\d+)\.(\w+)/.exec(ana);
   const forge = (key, u, e) => `leitor_auth=${u}.${e}.${crypto.createHmac('sha256', key).update(`leitor:${u}.${e}`).digest('hex')}`;
