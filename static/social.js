@@ -143,8 +143,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     const top=el('header'),shut=close(()=>box.close())
     function name(){
       const h=el('h2',{textContent:u.nome});if(!all)return top.replaceChildren(h,shut)
-      const pen=el('button',{className:'pen',title:'Mudar o nome do chat',onclick:edit});pen.setAttribute('aria-label','Mudar o nome do chat')
-      pen.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M3 17.200V21h3.800L18 9.800 14.200 6zM20.700 7a1 1 0 0 0 0-1.400l-2.300-2.300a1 1 0 0 0-1.400 0l-1.700 1.700 3.700 3.700z"/></svg>'
+      const pen=pencil('Mudar o nome do chat',edit)
       top.replaceChildren(el('div',{className:'nm'},h,pen),shut);log.setAttribute('aria-label',u.nome);box.setAttribute('aria-label',u.nome)
     }
     function edit(){
@@ -177,6 +176,23 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     if(button&&id)c.append(want(id));return c
   }
   const shelfOf=(title,rows,button)=>rows.length?[el('h3',{textContent:title}),el('div',{className:'mini'},...rows.map(r=>book(r,button)))]:[]
+  const pencil=(label,onclick)=>{const b=el('button',{className:'pen',title:label,onclick});b.setAttribute('aria-label',label);b.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M3 17.200V21h3.800L18 9.800 14.200 6zM20.700 7a1 1 0 0 0 0-1.400l-2.300-2.300a1 1 0 0 0-1.400 0l-1.700 1.700 3.700 3.700z"/></svg>';return b}
+  // o nome da própria conta: editar e salvar no mesmo lugar
+  function myName(){
+    const spot=el('div',{className:'eu'})
+    const show=focus=>{const p=pencil('Mudar meu nome',edit);spot.replaceChildren(el('strong',{textContent:me.nome}),p);if(focus)p.focus()}
+    const edit=()=>{
+      const field=el('input',{value:me.nome,minLength:3,maxLength:16,required:true,autocomplete:'username',autocapitalize:'none',spellcheck:false,enterKeyHint:'done'}),save=el('button',{className:'go',textContent:'Salvar'}),err=el('p',{className:'err'})
+      field.setAttribute('aria-label','Meu nome');err.setAttribute('role','alert')
+      field.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();show(true)}}
+      spot.replaceChildren(el('form',{onsubmit:async e=>{
+        e.preventDefault();const nome=field.value.trim();if(nome===me.nome)return show(true)
+        save.disabled=true;err.textContent=''
+        try{me=await send('/api/me',{nome});show(true);flash('Nome salvo. Use '+me.nome+' para entrar na conta.');if(!panel.hidden)drawSocial()}catch(x){err.textContent=x.message;save.disabled=false}
+      }},field,save),el('small',{textContent:'De 3 a 16 letras ou números, sem espaço. Você também entra na conta com este nome.'}),err);field.select()
+    }
+    show();return spot
+  }
   async function person(id){
     const own=id===me?.id,ticket=opened=Symbol()
     const top=t=>el('header',{},el('h2',{textContent:t}),close(()=>box.close()))
@@ -187,7 +203,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       const u=await call('/api/perfil?u='+id);if(opened!==ticket)return
       const mineKeys=WEB.mine(),both=own?[]:u.lidos.filter(r=>mineKeys.has(r.key)),rest=own?u.lidos:u.lidos.filter(r=>!mineKeys.has(r.key))
       box.replaceChildren(top(own?'Meu perfil':'Perfil'),
-        el('div',{className:'top'},avatar(own?me:u),el('div',{},el('strong',{textContent:u.nome}),el('p',{className:'dim',textContent:[`${u.lidos.length} ${u.lidos.length===1?'mangá lido':'mangás lidos'}`,ago(u.visto)].filter(Boolean).join(' · ')}))),
+        el('div',{className:'top'},avatar(own?me:u),el('div',{},own?myName():el('strong',{textContent:u.nome}),el('p',{className:'dim',textContent:[`${u.lidos.length} ${u.lidos.length===1?'mangá lido':'mangás lidos'}`,ago(u.visto)].filter(Boolean).join(' · ')}))),
         ...(own?settings():[el('div',{className:'row'},el('button',{textContent:'Conversar',onclick:()=>talk(u)}))]),...shelfOf(`Em comum com você · ${both.length}`,both),...shelfOf(own?'Histórico':both.length?'Também leu':'Mangás lidos',rest,!own),
         ...(own?[el('div',{className:'row'},me.admin?el('button',{textContent:'Administrar contas',onclick:accounts}):null,el('button',{textContent:'Apagar histórico',onclick:()=>{box.close();location.hash='#/historico'}}),el('button',{textContent:'Sair da conta',onclick:leaveAccount}))]:[]))
     }catch(e){if(opened===ticket)box.replaceChildren(top('Perfil'),el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:()=>person(id)}))}

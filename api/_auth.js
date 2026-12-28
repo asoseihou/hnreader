@@ -16,6 +16,13 @@ function userOf(req) {
   return secret() && m && +m[2] > Date.now() / 1000 && same(m[3], sign(`${m[1]}.${m[2]}`)) ? +m[1] : null;
 }
 
+// O nome aparece para os outros; a chave, sem diferença de maiúsculas, é a que não se repete e serve para entrar.
+const BAD_NAME = 'Nome de 3 a 16 letras ou números, sem espaço.';
+function named(text) {
+  const name = text.trim().normalize('NFKC');
+  return { name, key: name.toLowerCase(), ok: /^[\p{L}\p{N}_]{3,16}$/u.test(name) };
+}
+
 async function hash(password, salt = crypto.randomBytes(16).toString('hex')) {
   return `${salt}:${(await scrypt(password.normalize('NFKC'), salt, 32)).toString('hex')}`;
 }
@@ -70,9 +77,9 @@ async function login(req, res) {
   let body = req.body;
   if (typeof body === 'string') body = Object.fromEntries(new URLSearchParams(body));
   const field = k => typeof body?.[k] === 'string' ? body[k] : '';
-  const name = field('nome').trim().normalize('NFKC'), key = name.toLowerCase(), password = field('senha');
+  const { name, key, ok } = named(field('nome')), password = field('senha');
   try {
-    if (!/^[\p{L}\p{N}_]{3,16}$/u.test(name)) return page(res, 400, mode, 'Nome de 3 a 16 letras ou números, sem espaço.', name.slice(0, 16));
+    if (!ok) return page(res, 400, mode, BAD_NAME, name.slice(0, 16));
     if (password.length > 200) return page(res, 400, mode, 'Senha longa demais.', name);
     // a Vercel escreve x-forwarded-for; quem acessa não consegue forjar
     await limit('ip:' + String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), 30);
@@ -115,4 +122,4 @@ async function login(req, res) {
 // Quando o login deste pedido foi feito.
 const since = req => +/(?:^|;\s*)leitor_auth=\d+\.(\d+)\./.exec(req.headers.cookie || '')?.[1] - DAYS_30;
 
-module.exports = { userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };
+module.exports = { named, BAD_NAME, userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };

@@ -1,7 +1,7 @@
 // Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
 const db = require('./_db');
 const catalog = require('./_catalog');
-const { limit, newCode, alive } = require('./_auth');
+const { limit, newCode, alive, named: readName, BAD_NAME } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o banco grátis tem 1 GB para todos
@@ -154,11 +154,21 @@ async function manage(me, body) {
   return u;
 }
 
+// Muda também o nome usado para entrar; histórico, conversas e login continuam, porque são ligados ao número da conta.
+async function rename(me, text) {
+  const { name, key, ok } = readName(typeof text === 'string' ? text : '');
+  if (!ok) throw db.fail(BAD_NAME, 400);
+  const [u] = await db.query('update usuarios set nome = $2, chave = $3 where id = $1 and not exists(select 1 from usuarios where chave = $3 and id <> $1) returning id', [me, name, key])
+    .catch(e => { if (e.code === '23505') return []; throw e; }); // duas pessoas pedindo o mesmo nome juntas
+  if (!u) throw db.fail('Esse nome já existe. Escolha outro.', 409);
+}
+
 const routes = {
   'POST /api/sync': (me, q, body) => sync(me, body),
   'GET /api/me': me => self(me),
   'POST /api/me': async (me, q, body) => {
     const b = body || {}, flag = v => typeof v === 'boolean' ? v : null;
+    if (b.nome != null) await rename(me, b.nome);
     if (b.icone != null && !ICONS.includes(b.icone)) throw db.fail('Ícone inválido.', 400);
     await db.query('update usuarios set icone = coalesce($2, icone), aparece = coalesce($3, aparece), mostra_online = coalesce($4, mostra_online) where id = $1', [me, b.icone ?? null, flag(b.aparece), flag(b.mostra_online)]);
     return self(me);

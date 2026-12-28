@@ -202,6 +202,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   for (const p of ['/api/me', '/api/sources', '/api/social']) { const r = await get(p, leo); assert.equal(r.status, 401, p); assert.ok(r.headers.getSetCookie().every(c => c.includes('Max-Age=0'))); }
   assert.equal((await create('Leo')).status, 303);
 
+  // mudar o próprio nome: vale para entrar, não repete e não mexe no resto
+  const noa = jar(await create('Noa')), noaId = +/leitor_web=(\d+)/.exec(noa)[1], call = async nome => { const r = await send('/api/me', noa, { nome }); return [r.status, await r.json()]; };
+  for (const bad of ['ab', 'tem espaço', 'x'.repeat(17), '<b>oi</b>', '', 5, ['Ana'], {}]) assert.equal((await call(bad))[0], 400, String(bad));
+  assert.equal((await call('ANA'))[0], 409, 'nome de outra pessoa'); assert.equal((await me(noa)).nome, 'Noa');
+  assert.equal((await call('NOA'))[1].nome, 'NOA'); await send('/api/geral', noa, { texto: 'antes' });
+  const [okName, now] = await call(' Noêmia '); assert.equal(okName, 200); assert.equal(now.nome, 'Noêmia'); assert.equal(now.id, noaId);
+  assert.ok((await (await get('/api/geral', ana)).text()).includes('Noêmia'), 'mensagens antigas com o nome novo');
+  assert.equal((await form('/api/auth', { nome: 'Noa', senha: 'senha-longa-1' }, '9.9.7.1')).status, 401); assert.equal((await form('/api/auth', { nome: 'noêmia', senha: 'senha-longa-1' }, '9.9.7.1')).status, 303);
+  const noa2 = jar(await create('Noa')); // o nome antigo fica livre
+  const race = await Promise.all([noa, noa2].map(c => send('/api/me', c, { nome: 'Igual' }))); assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
+  await pg.query("delete from usuarios where chave in ('igual', 'noa', 'noêmia')");
+
   // esqueci a senha: código de quem administra, uma vez só, e os logins antigos caem
   const lia = jar(await create('Lia')), liaId = +/leitor_web=(\d+)/.exec(lia)[1], reset = (nome, codigo, senha, ip = '9.9.9.1') => form('/api/auth?esqueci=1', { nome, codigo, senha }, ip);
   await send('/api/sync', lia, { since: 0, rows: [['mal:2', 0, { p: { updated: 5 } }]] });
