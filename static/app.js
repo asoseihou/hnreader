@@ -21,9 +21,23 @@ let flashTimer
 function flash(t){$('flash').textContent=t;$('flash').hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>$('flash').hidden=true,3500)}
 // No site, web.js responde no lugar do servidor pelo que é guardado no navegador.
 const WEB=window.WEB
+// No site, ficha e busca já vistas abrem na hora por 5 minutos. O progresso não passa por aqui: web.js junta o dele depois.
+const seenNow=new Map()
 async function call(path,options){
+  if(!WEB||options?.method||!/^\/api\/(manga|search|catalog)\?/.test(path)||path.includes('source='))return request(path,options)
+  let hit=seenNow.get(path)
+  if(!hit||Date.now()-hit.at>3e5){
+    hit={at:Date.now(),answer:request(path)};seenNow.set(path,hit);hit.answer.catch(()=>seenNow.delete(path))
+    if(seenNow.size>80)seenNow.delete(seenNow.keys().next().value)
+  }
+  const v=await hit.answer;options?.signal?.throwIfAborted();return structuredClone(v)
+}
+async function request(path,options){
   // sem rede o navegador diz "Failed to fetch": troca por algo que se entende; cancelamento segue como está
-  const r=await fetch(path,options).catch(e=>{throw e.name==='AbortError'?e:Error('Sem conexão. Confira a internet e tente de novo.')})
+  // no site, uma leitura que não responde em 35 s vira erro com botão, em vez de esperar para sempre
+  const slowNet=new AbortController(),limit=WEB&&!options?.method&&setTimeout(()=>slowNet.abort(),35e3),given=options?.signal
+  if(given?.aborted)slowNet.abort();given?.addEventListener('abort',()=>slowNet.abort(),{once:true})
+  const r=await fetch(path,{...options,signal:slowNet.signal}).catch(e=>{throw given?.aborted?e:Error(e.name==='AbortError'?'A conexão está lenta demais. Tente de novo.':'Sem conexão. Confira a internet e tente de novo.')}).finally(()=>clearTimeout(limit))
   if(r.status===401&&WEB)location.reload() // a sessão venceu: volta à tela de senha
   const v=await r.json().catch(()=>({error:'Resposta inválida do servidor.'}));if(!r.ok)throw Error(typeof v?.error==='string'?v.error:'O servidor falhou. Tente de novo em instantes.');return v
 }
@@ -32,6 +46,7 @@ async function api(path,params,signal){
   return own?own(Object.fromEntries(new URLSearchParams(params||{})),signal):call(path+(params?'?'+new URLSearchParams(params):''),{signal})
 }
 async function post(path,body,keepalive=false){
+  if(sheet)sheet.changed=true
   const own=WEB?.['POST '+path]
   return own?own(body):call(path,{method:'POST',keepalive,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 }
@@ -41,22 +56,96 @@ async function post(path,body,keepalive=false){
 let nav=new AbortController(),poll
 const link=(...p)=>'#/'+p.map(encodeURIComponent).join('/')
 const pages={'':explore,indice:indexPage,celular:phonePage,palavras:wordsPage,dados:dataPage,m:manga,ext:extDetail,estante:shelf,historico:history_,arquivos:files,achar:findPage,match:matchPage,wrapped:wrappedPage,ler:readOnline,'ler-ext':readExt,local:readLocal}
-async function route(){
-  leave();nav.abort();nav=new AbortController();clearTimeout(poll)
-  const {signal}=nav,[path,query]=location.hash.slice(2).split('?')
+const firstOf=hash=>hash.slice(2).split(/[/?]/)[0]
+const depth=hash=>{const f=firstOf(hash);return /^(ler|ler-ext|local)$/.test(f)?2:f==='m'||f==='ext'?1:0}
+const TABS=['','indice','estante','historico','match','wrapped']
+const calm=matchMedia('(prefers-reduced-motion:reduce)')
+const later=ms=>new Promise(r=>setTimeout(r,ms))
+// step numera cada entrada do histórico: diz se é volta e guarda a rolagem de cada tela
+let step=history.state?.step||0,came={},tops={},shown='',moving=0,edge=0,tapped,landing,painted,slow
+// PC: a ficha aberta a partir de uma lista fica em um painel, com a lista parada atrás
+let sheet=null
+const behind=el('main',{id:'behind',inert:true}),veil=el('div',{id:'veil',onclick:shutSheet}),shut=el('button',{id:'shut',textContent:'✕',onclick:shutSheet})
+shut.setAttribute('aria-label','Fechar a ficha')
+function shutSheet(){if(sheet)history.go(sheet.step-step)}
+function sheetParts(hidden){behind.hidden=veil.hidden=shut.hidden=hidden;for(const n of [$('nav'),$('social')])if(n)n.inert=!hidden}
+function openSheet(){
+  const y=scrollY
+  sheet={step:step-1,nav,from:document.activeElement};behind.replaceChildren(...$('view').childNodes)
+  $('view').before(behind,veil);$('view').after(shut);$('view').classList.add('sheet');sheetParts(false);scrollTo(0,y)
+}
+function dropSheet(){const s=sheet;sheet=null;sheetParts(true);$('view').classList.remove('sheet');for(const n of [behind,veil,shut])n.remove();return s}
+
+function go(){
+  const {back,drawn}=came,hash=location.hash,mine=++moving,a=depth(shown),b=depth(hash),ta=TABS.indexOf(firstOf(shown)),tb=TABS.indexOf(firstOf(hash))
+  came={}
+  // filtro, página da lista e capítulo seguinte trocam no lugar
+  const dir=firstOf(shown)===firstOf(hash)||a===2&&b===2?0:a!==b?b-a:back||tb<ta?-1:1
+  const move={hash,back,top:back?tops[step]||0:0,link:tapped?.hash===hash?tapped:null};tapped=null
+  if(!dir||drawn||calm.matches||!document.startViewTransition)return route(move)
+  document.documentElement.dataset.move=small.matches?dir<0?'volta':'vai':'troca'
+  // a tela antiga fica parada até a nova pintar; se passar de 0,1 s, entra a forma da página
+  const t=document.startViewTransition(()=>{
+    if(mine!==moving)return
+    const first=new Promise(r=>painted=r)
+    return Promise.race([first,Promise.all([route(move),first]),later(100).then(()=>{if(mine===moving&&landing===move)bones(move)})])
+  })
+  t.ready.catch(()=>{})
+  t.finished.catch(()=>{}).then(()=>{if(mine===moving)delete document.documentElement.dataset.move})
+}
+function bones({hash,link}){
+  const bone=c=>el('div',{className:'bone '+c}),text=(link?.querySelector('strong,b')||link?.closest('td'))?.textContent,art=link?.querySelector('img')?.src
+  const box=depth(hash)===1?el('div',{className:'detail'},el('div',{},art?el('img',{src:art,alt:''}):bone('c')),el('div',{},text?el('h1',{textContent:text}):bone('h'),bone(''),bone(''),bone(''))):
+    ['','estante','historico'].includes(firstOf(hash))?el('div',{},bone('h'),el('div',{className:'grid'},...Array.from({length:12},()=>bone('c')))):el('div',{},bone('h'),...Array.from({length:8},()=>bone('')))
+  $('view').replaceChildren(box);if(sheet)$('view').scrollTop=0;else scrollTo(0,0)
+}
+// A tela nova está pintada: some o aviso de espera e a rolagem vai para o lugar.
+function settle(){
+  clearTimeout(slow);$('wait').hidden=true
+  const m=landing;landing=null
+  if(m&&!$('view').hidden){
+    if(sheet)$('view').scrollTop=0;else scrollTo(0,m.top)
+    const art=m.link?.querySelector('img')?.src,big=$('view').querySelector('.detail>div>img')
+    if(art&&big)big.style.backgroundImage=`url(${JSON.stringify(art)})` // capa pequena enquanto a grande chega
+  }
+  painted?.();painted=null
+}
+// move só vem de uma navegação; sem ele, a mesma tela é refeita no lugar.
+async function route(move){
+  if(!move?.hash)move=null // "Tentar de novo" passa o evento do clique
+  const hash=location.hash,[path,query]=hash.slice(2).split('?')
   let parts;try{parts=path.split('/').map(decodeURIComponent)}catch{parts=['']}
-  const page=pages[parts[0]]||explore,reading=page===readOnline||page===readExt||page===readLocal
+  const page=pages[parts[0]]||explore,reading=page===readOnline||page===readExt||page===readLocal,detail=page===manga||page===extDetail
+  leave();clearTimeout(poll);clearTimeout(slow);landing=move
+  if(move&&detail&&!sheet&&!move.back&&!small.matches&&!depth(shown)&&$('view').firstChild)openSheet() // a lista não é cancelada: ela volta
+  else nav.abort()
+  shown=hash
+  if(sheet&&!reading&&!detail){
+    const y=scrollY,s=dropSheet()
+    if(move?.back&&step===s.step){
+      nav=s.nav;landing=null;$('view').replaceChildren(...behind.childNodes);settle();scrollTo(0,y);s.from?.focus?.({preventScroll:true})
+      if(s.changed)route()
+      return
+    }
+    s.nav.abort()
+  }
+  const {signal}=nav=new AbortController()
   $('reader').hidden=!reading;if(!reading)pool.clear();$('nav').hidden=$('view').hidden=reading
-  for(const a of $('nav').querySelectorAll('a'))a.toggleAttribute('aria-current',a.hash===(parts[0]?'#/'+parts[0]:'#/'))
+  if(sheet){const away=behind.hidden;sheetParts(reading);if(!reading){if(away)scrollTo(0,tops[sheet.step]||0);shut.focus({preventScroll:true})}}
+  else for(const a of $('nav').querySelectorAll('a'))a.toggleAttribute('aria-current',a.hash===(parts[0]?'#/'+parts[0]:'#/'))
   $('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')
-  if(!reading)$('view').replaceChildren(el('p',{textContent:'Carregando…'}))
-  try{await page(signal,parts.slice(1),new URLSearchParams(query))}
+  if(!reading){if(!$('view').firstChild)$('view').replaceChildren(el('p',{textContent:'Carregando…'}));slow=setTimeout(()=>$('wait').hidden=false,90)}
+  try{const job=page(signal,parts.slice(1),new URLSearchParams(query));if(reading)settle();await job}
   catch(e){if(signal.aborted)return
     const back=reading&&$('back').getAttribute('href')
     const box=el('div',{},el('p',{textContent:e.message}),el('div',{className:'row'},el('button',{textContent:'Tentar de novo',onclick:route}),back?el('a',{href:back,textContent:'Voltar'}):null))
     if(reading)$('paper').replaceChildren(box);else $('view').replaceChildren(box)}
+  if(signal.aborted)return
+  if(landing)settle()
+  // a lista de capítulos chega depois e só então a página tem altura para a posição antiga
+  if(move?.back&&!reading&&!sheet&&move.top>scrollY&&scrollY+innerHeight>=move.floor)scrollTo(0,move.top)
 }
-function show(signal,...kids){if(!signal.aborted)$('view').replaceChildren(...kids.filter(Boolean))}
+function show(signal,...kids){if(signal.aborted||signal!==nav.signal)return;$('view').replaceChildren(...kids.filter(Boolean));const m=landing;settle();if(m)m.floor=document.documentElement.scrollHeight-2}
 
 const coverOf=(id,cover,large)=>cover&&'/capa?'+new URLSearchParams(large?{id,g:1}:{id})
 const extCover=(source,id)=>'/capa?'+new URLSearchParams({source,id})
@@ -105,7 +194,7 @@ async function searchPage(base,q,onlyCatalog=false){
   let r
   try{r=await api('/api/search',params,nav.signal)}
   catch(e){if(nav.signal.aborted)throw e;return {f,go,form,input,external:ext,rows:[],error:e.message}}
-  const last=r.size?Math.ceil(r.total/r.size):1,turnTo=(d,t,off)=>el('button',{textContent:t,disabled:off,onclick:()=>{go({page:String(r.page+d)});scrollTo(0,0)}})
+  const last=r.size?Math.ceil(r.total/r.size):1,turnTo=(d,t,off)=>el('button',{textContent:t,disabled:off,onclick:()=>go({page:String(r.page+d)})})
   return {f,go,form,input,external:ext,rows:r.rows,total:el('p',{className:'dim',textContent:(r.similar?`Nada com “${f.q}”. Parecidos: `:'')+r.total.toLocaleString('pt-BR')+(ext?' resultados':r.total===1?' título':' títulos')}),
     pager:last>1&&el('div',{className:'pager'},turnTo(-1,'← Anterior',!r.page),`${r.page+1} de ${last}`,turnTo(1,'Próxima →',r.page+1>=last))}
 }
@@ -190,7 +279,7 @@ async function indexPage(signal,_,q){
     },120)
   }
   document.addEventListener('keydown',e=>{
-    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('select'))return
+    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('select')||side.closest('[inert]'))return
     if(e.key==='/'&&e.target!==s.input){e.preventDefault();s.input.focus()}
     const d={ArrowDown:1,ArrowUp:-1}[e.key];if(!d||!links.length)return
     e.preventDefault();links[Math.max(0,Math.min(links.length-1,(e.target===s.input?-1:at)+d))].focus()
@@ -375,7 +464,8 @@ async function files(signal){
 
 // ---------- leitor ----------
 // No site, o MangaDex vem do servidor de imagens (info.img), na qualidade original; sem ele, vem pela Vercel, na econômica.
-const highRes=img=>prefs.hd??!!img
+// No celular, o padrão é a versão econômica: mesma resolução, cerca de 5 vezes mais leve. A escolha da pessoa vale mais.
+const highRes=img=>prefs.hd??(!!img&&!small.matches&&!navigator.connection?.saveData)
 function pageList(info,source,chapter){
   return Array.from({length:info.count},(_,i)=>{
     const own='/page?'+new URLSearchParams({source,chapter,n:i+1})
@@ -709,7 +799,25 @@ addEventListener('pagehide',()=>saveProgress(true))
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveProgress(true)})
 $('names').value=prefs.names||'romaji'
 $('names').onchange=e=>{prefs.names=e.target.value;savePrefs();route()}
-addEventListener('hashchange',route)
+history.scrollRestoration='manual';history.replaceState({step},'')
+addEventListener('popstate',e=>{
+  const to=e.state?.step,back=to<step
+  if(to==null)history.replaceState({step:++step},'');else step=to
+  // no iPhone, o gesto de voltar já desliza a tela: não anima de novo
+  came={back,drawn:e.hasUAVisualTransition||Date.now()-edge<1500}
+})
+addEventListener('hashchange',go)
+// a internet voltou: refaz sozinho o que tinha falhado na tela
+addEventListener('online',()=>{for(const b of document.querySelectorAll('#view button,#paper button'))if(/entar de novo$/.test(b.textContent))b.click()})
+addEventListener('scroll',()=>{if(!landing&&!sheet&&!$('view').hidden&&shown===location.hash)tops[step]=scrollY},{passive:true})
+addEventListener('touchstart',e=>{const x=e.touches[0].clientX;edge=x<32||x>innerWidth-32?Date.now():0},{passive:true})
+addEventListener('click',e=>{tapped=e.target.closest?.('a[href^="#/"]')},true)
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet&&!$('view').hidden&&!document.querySelector('dialog[open]'))shutSheet()})
+// o dedo ou o mouse parou em um mangá: a ficha já começa a vir
+let aim
+const aimAt=e=>{clearTimeout(aim);const a=WEB&&e.target.closest?.('a[href^="#/m/"]');if(a)aim=setTimeout(()=>call('/api/manga?id='+a.hash.slice(4)).catch(()=>{}),65)}
+addEventListener('pointerover',e=>{if(e.pointerType==='mouse')aimAt(e)},{passive:true})
+addEventListener('pointerdown',aimAt,{passive:true});addEventListener('pointercancel',()=>clearTimeout(aim),{passive:true})
 route()
 $('bell').onclick=()=>{$('alerts').showModal();drawAlerts()}
 $('alerts-close').onclick=()=>$('alerts').close()

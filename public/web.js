@@ -131,6 +131,7 @@ if(account){
   addEventListener('load',()=>setTimeout(refresh,300))
   // navegando pelo site, confere no máximo uma vez por minuto se há leitura ou mensagem nova
   addEventListener('hashchange',()=>{if(Date.now()-lastSync>60e3)refresh()})
+  addEventListener('online',refresh)
 
   window.WEB={
     sync,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),

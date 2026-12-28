@@ -239,7 +239,11 @@ module.exports = async function handler(req, res) {
         if (/^\d+$/.test(id) && (!source || source === 'mangadex')) {
           const mal = /^(https:\/\/cdn\.myanimelist\.net\/.+)\.(\w+)$/.exec(catalog.one(id)?.cover || '');
           if (!mal) return res.status(404).send('Capa não encontrada');
-          return image(res, await fetch(`${mal[1]}${q.g === '1' ? 'l' : ''}.${mal[2]}`, { signal: AbortSignal.timeout(12000) }), 'private, max-age=604800');
+          // a mesma capa, do mesmo tamanho, pesa cerca de 70% menos em WebP
+          const get = ext => fetch(`${mal[1]}${q.g === '1' ? 'l' : ''}.${ext}`, { signal: AbortSignal.timeout(6000) });
+          const light = (req.headers.accept || '').includes('image/webp') ? await get('webp').catch(() => null) : null;
+          res.setHeader('Vary', 'Accept');
+          return image(res, light?.ok ? light : await get(mal[2]), 'private, max-age=2592000');
         }
         if (!source) return res.status(400).send('Falta source');
         let coverUrl = memoryCoverCache.get(`${source}:${id}`) || '';

@@ -137,3 +137,23 @@ body{padding-top:env(safe-area-inset-top)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* no computador nada muda: tela cheia só em celular e tablet */
 @media(pointer:fine) and (min-width:761px){.full{display:none!important}}
+/* ---------- troca de tela ---------- */
+#wait{position:fixed;inset:0 0 auto;height:3px;z-index:99;background:var(--red);transform-origin:0 0;animation:wait 6s cubic-bezier(.1,.7,.1,1) both}@keyframes wait{from{transform:scaleX(0)}to{transform:scaleX(.9)}}
+.bone{height:18px;max-width:60ch;margin:0 0 12px;background:var(--soft);animation:bone 1.1s ease-in-out infinite alternate}.bone.h{height:40px;width:60%;margin-bottom:18px}.bone.c{height:auto;aspect-ratio:.7;margin:0}@keyframes bone{to{opacity:.45}}
+.detail>div>img{aspect-ratio:auto .7;background:var(--soft) center/cover}
+#nav{view-transition-name:nav}
+::view-transition{pointer-events:none}::view-transition-group(nav){z-index:1}
+::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:.2s}
+[data-move=vai]::view-transition-old(root){animation:leave-left .28s cubic-bezier(.2,0,0,1) both}[data-move=vai]::view-transition-new(root){animation:enter-right .28s cubic-bezier(.2,0,0,1) both}
+[data-move=volta]::view-transition-old(root){animation:leave-right .28s cubic-bezier(.2,0,0,1) both;z-index:1}[data-move=volta]::view-transition-new(root){animation:enter-left .28s cubic-bezier(.2,0,0,1) both}
+@keyframes enter-right{from{transform:translateX(100%)}}@keyframes leave-right{to{transform:translateX(100%)}}@keyframes leave-left{to{transform:translateX(-25%);opacity:.5}}@keyframes enter-left{from{transform:translateX(-25%);opacity:.5}}
+/* ficha em painel, no computador */
+#behind,#view{overflow-anchor:none}
+#veil{position:fixed;inset:0;z-index:10;background:#0007;view-transition-name:veil}
+#view.sheet{position:fixed;inset:0 0 0 auto;z-index:11;width:min(820px,62vw);max-width:none;margin:0;padding:28px 32px;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;background:var(--bg);border-left:4px solid var(--ink);view-transition-name:sheet}
+#view.sheet .detail{grid-template-columns:minmax(120px,220px) minmax(0,1fr);gap:28px}#view.sheet h1{padding-right:56px}
+#shut{position:fixed;top:14px;right:24px;z-index:12;width:44px;height:44px;padding:0;view-transition-name:shut}
+::view-transition-group(veil){z-index:2}::view-transition-group(sheet){z-index:3}::view-transition-group(shut){z-index:4}
+::view-transition-new(sheet):only-child{animation:enter-right .28s cubic-bezier(.2,0,0,1) both}::view-transition-old(sheet):only-child{animation:leave-right .2s cubic-bezier(.4,0,1,1) both}
+@media(max-width:760px){#view.sheet{width:100%;border:0;padding:16px}#view.sheet .detail{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.bone{animation:none}#wait{animation:none;transform:scaleX(.9)}}
