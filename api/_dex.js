@@ -137,7 +137,7 @@ async function cards(query) {
 
 // Os títulos lidos e o que chegou ao MangaDex há pouco; quem escolhe as sugestões são as telas.
 async function releases(refs) {
-  refs.forEach(uuid);
+  refs = refs.filter(r => UUID.test(r)); // um id inválido no histórico não derruba os outros
   if (!refs.length) return { read: [], fresh: [] };
   const read = await cards(refs.slice(0, 60).map(r => ['ids[]', r]));
   const authors = [...new Set(read.flatMap(m => m.authors.map(a => a.id)))].slice(0, 60), since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10) + 'T00:00:00';

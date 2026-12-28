@@ -20,4 +20,5 @@ const many = { autor: [m('x', { title: 'Mesmo Nome' }), m('y', { title: 'Mesmo n
 const shown = shownAlerts(news, many);
 assert.equal(shown.chapters.length, 2); assert.equal(shown.chapters[0].label, '3 capítulos novos, a partir de Cap. 9');
 assert.equal(shown.titles.length, 18); assert.ok(!shown.titles.some(t => t.id === 'y')); assert.equal(unseen(news, many), 20);
-console.log('ok');
+// um id inválido no histórico não derruba a lista
+require('../api/_dex.js').releases(['1828']).then(r => { assert.deepEqual(r, { read: [], fresh: [] }); console.log('ok'); });
