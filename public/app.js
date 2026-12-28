@@ -635,6 +635,7 @@ $('paper').addEventListener('touchend',e=>{
   if(Math.abs(x)>50&&Math.abs(x)>2*Math.abs(y)){e.preventDefault();turn(x>0?1:-1)}
 })
 document.addEventListener('click',e=>{if(!e.target.closest('#pop,.block'))closePop();if(!e.target.closest('#nav')){$('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')}})
+$('tune').onclick=()=>$('tune').setAttribute('aria-expanded',$('bar').classList.toggle('open'))
 $('more').onclick=()=>$('more').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
 document.querySelectorAll('.pc').forEach(a=>a.hidden=!['127.0.0.1','localhost'].includes(location.hostname))
 if(WEB)document.querySelectorAll('.pc,.app').forEach(a=>a.remove())

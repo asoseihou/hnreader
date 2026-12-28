@@ -9,9 +9,9 @@
 <script src="/tools.js" defer></script>
 <script src="/app.js" defer></script>
 <nav id="nav" aria-label="Seções">
-  <a href="#/">Explorar</a><a href="#/indice">Índice</a><a href="#/estante">Estante</a><a href="#/historico">Histórico</a>
-  <button id="bell" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7v5l-2 3v1h18v-1l-2-3V9a7 7 0 0 0-7-7zM9 20a3 3 0 0 0 6 0z"/></svg>Notificações<b id="badge" hidden></b></button>
-  <button id="more" aria-expanded="false" aria-controls="extra">Mais</button>
+  <a href="#/"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.200a7.800 7.800 0 1 1 0 15.600 7.800 7.800 0 0 1 0-15.600zM16.500 7.500 10 10l-2.500 6.500L14 14zM12 10.900a1.100 1.100 0 1 1 0 2.200 1.100 1.100 0 0 1 0-2.200z"/></svg><span class="l">Explorar</span></a><a href="#/indice"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 5h3v3H3zM8 5h13v3H8zM3 10.500h3v3H3zM8 10.500h13v3H8zM3 16h3v3H3zM8 16h13v3H8z"/></svg><span class="l">Índice</span></a><a href="#/estante"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 4h4.500v13H3zM9 4h4.500v13H9zM15 4.800l4.200-1.100L22 16l-4.200 1.100zM2 19h20v2H2z"/></svg><span class="l">Estante</span></a><a href="#/historico"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.200a7.800 7.800 0 1 1 0 15.600 7.800 7.800 0 0 1 0-15.600zM11 6.500h2.200v5l3.600 2.200-1.100 1.900-4.700-2.900z"/></svg><span class="l">Histórico</span></a>
+  <button id="bell" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7v5l-2 3v1h18v-1l-2-3V9a7 7 0 0 0-7-7zM9 20a3 3 0 0 0 6 0z"/></svg><span class="l">Notificações</span><b id="badge" hidden></b></button>
+  <button id="more" aria-expanded="false" aria-controls="extra"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 5h18v2.600H3zM3 10.700h18v2.600H3zM3 16.400h18V19H3z"/></svg><span class="l">Mais</span></button>
   <div id="extra">
     <a href="#/arquivos" class="app">Meus arquivos</a><a href="#/achar" class="app">Achar</a><a href="#/match">Match</a><a href="#/wrapped">Wrapped</a><a href="#/palavras" class="app">Palavras</a>
     <a href="#/celular" class="pc" hidden>Celular</a><a href="#/dados" class="pc" hidden>Backup</a>
@@ -22,7 +22,8 @@
 <main id="view"></main>
 <section id="reader" hidden>
   <div id="bar">
-    <a id="back" href="#/">← Voltar</a><strong id="title"></strong>
+    <a id="back" href="#/">← <span class="l">Voltar</span></a><strong id="title"></strong>
+    <button id="tune" aria-expanded="false" aria-controls="bar" aria-label="Ajustes de leitura"><svg class="i" viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M3 6h9v2.200H3zM18 6h3v2.200h-3zM13 4h4v6.200h-4zM3 15.800h3V18H3zM12 15.800h9V18h-9zM7 13.800h4V20H7z"/></svg></button>
     <select id="chapter" aria-label="Capítulo"></select>
     <select id="mode" aria-label="Modo de leitura">
       <option value="single">Página única</option><option value="double">Página dupla</option><option value="scroll">Rolagem</option>

@@ -23,12 +23,15 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   const send=(path,body)=>call(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   const close=on=>{const b=el('button',{className:'x',textContent:'✕',onclick:on});b.setAttribute('aria-label','Fechar');return b}
 
-  const mine=el('button',{id:'me',title:'Meu perfil'}),social=el('button',{id:'social'},'Social'),bar=el('div',{id:'conta'},social,mine)
+  const mine=el('button',{id:'me',title:'Meu perfil'}),social=el('button',{id:'social'})
+  // no celular aparece só o desenho; no computador, só o texto
+  const drawn=(text,d='M3 4h18v12h-9l-5 5v-5H3z')=>{const s=el('span',{className:'l',textContent:text}),i=el('span',{className:'i'});i.innerHTML=`<svg viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;return [i,s]}
+  const touch=matchMedia('(pointer:coarse)'),shutMenu=()=>{$('nav').classList.remove('open');$('more').setAttribute('aria-expanded','false')}
   const panel=el('section',{id:'soc',hidden:true}),box=el('dialog',{id:'pf'})
   mine.setAttribute('aria-label','Meu perfil');mine.setAttribute('aria-haspopup','dialog')
   social.setAttribute('aria-expanded','false');social.setAttribute('aria-controls','soc');panel.setAttribute('aria-label','Social')
-  $('nav').before(bar);document.body.append(panel,box)
-  const paint=()=>mine.replaceChildren(face(me))
+  social.append(...drawn('Social'));$('more').before(social);$('extra').prepend(mine);document.body.append(panel,box)
+  const paint=()=>mine.replaceChildren(face(me),el('span',{className:'nome',textContent:'Meu perfil'}))
   const load=async()=>{me=await call('/api/me');paint()}
   mine.append(svg('gato'));load().catch(()=>{})
 
@@ -36,11 +39,12 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   const balloon=()=>{const n=el('span',{className:'ic'});n.style.background='#111';n.innerHTML='<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 4h18v12h-9l-5 5v-5H3z"/></svg>';return n}
   // A lista só é pedida quando alguém abre o painel: consultar em laço manteria o banco acordado.
   function toggle(open){panel.hidden=!open;social.setAttribute('aria-expanded',open);if(open)drawSocial()}
+  const sayTo=u=>{const b=el('button',{className:'say',onclick:()=>talk(u)},...drawn('Conversar'));b.setAttribute('aria-label','Conversar com '+u.nome);return b}
   async function drawSocial(){
     const head=el('header',{},el('h2',{textContent:'Social'}),close(()=>{toggle(false);social.focus()}))
     panel.replaceChildren(head,el('p',{textContent:'Carregando…'}))
     try{
-      const [all,geral]=await Promise.all([call('/api/social'),call('/api/geral?resumo=1')]),dot=u=>u.novas?u.badge=bubble(u.novas):null,row=u=>el('div',{className:'pw'},el('button',{className:'p',onclick:()=>person(u.id)},el('span',{className:'av'},face(u),dot(u)),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'}))),u.eu?null:el('button',{className:'say',textContent:'Conversar',onclick:()=>talk(u)}))
+      const [all,geral]=await Promise.all([call('/api/social'),call('/api/geral?resumo=1')]),dot=u=>u.novas?u.badge=bubble(u.novas):null,row=u=>el('div',{className:'pw'},el('button',{className:'p',onclick:()=>person(u.id)},el('span',{className:'av'},face(u),dot(u)),el('span',{},el('strong',{},online(u)?el('i',{className:'dot'}):null,u.eu?u.nome+' (você)':u.nome),el('small',{textContent:[ago(u.visto),u.key&&(nameOf(u)||'')].filter(Boolean).join(' · ')||'nada lido ainda'}))),u.eu?null:sayTo(u))
       window.newMessages(all.reduce((n,u)=>n+u.novas,geral.novas));geral.geral=true
       const others=all.filter(u=>!u.eu),part=(t,l)=>l.length?[el('h3',{textContent:t}),...l.map(row)]:[],self=all.find(u=>u.eu)
       const room=el('button',{className:'geral',onclick:()=>talk(geral)},el('span',{className:'av'},balloon(),dot(geral)),el('span',{},el('strong',{textContent:geral.nome}),el('small',{textContent:geral.ultima||'Ninguém escreveu ainda'})))
@@ -49,21 +53,30 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
         el('h3',{textContent:'Você'}),self?row(self):el('p',{className:'dim',textContent:'Seu perfil está escondido.'}))
     }catch(e){panel.replaceChildren(head,el('p',{textContent:e.message}),el('button',{textContent:'Tentar de novo',onclick:drawSocial}))}
   }
-  social.onclick=()=>toggle(panel.hidden)
+  social.onclick=()=>{shutMenu();toggle(panel.hidden)}
   let unread=0
-  window.newMessages=n=>{unread=n;social.replaceChildren('Social',...(n?[bubble(n)]:[]));social.setAttribute('aria-label',n?`Social: ${n>9?'mais de 9':n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
+  window.newMessages=n=>{unread=n;social.replaceChildren(...drawn('Social'),...(n?[bubble(n)]:[]));social.setAttribute('aria-label',n?`Social: ${n>9?'mais de 9':n} ${n===1?'mensagem nova':'mensagens novas'}`:'Social')}
 
   // ---------- conversa ----------
   // Uma janela para as duas: com uma pessoa (some em 6 horas) ou o chat geral (permanente, u.geral).
   // Consulta só com a janela aberta e a aba visível: a cada 10 s (geral, 15 s), a cada 30 s depois de 1 min parada, e para em 10 min.
   // Digitar, tocar na conversa ou voltar à aba retoma na hora.
   let wake=()=>{}
+  // O teclado do iPhone cobre a página sem avisar o CSS: a conversa ocupa só a parte que sobra à vista.
+  const seen=window.visualViewport
+  function fit(){
+    const on=box.open&&box.className==='chat'&&seen&&seen.scale<1.05&&document.documentElement.clientHeight-seen.height>120,log=box.querySelector('.log'),end=log&&log.scrollHeight-log.scrollTop-log.clientHeight<80
+    box.style.cssText=on?`top:${seen.offsetTop}px;bottom:auto;margin:0;height:${seen.height}px;max-height:none`:''
+    if(end)log.scrollTop=log.scrollHeight
+  }
+  for(const e of ['resize','scroll'])seen?.addEventListener(e,fit)
+  box.addEventListener('close',fit)
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()})
   function talk(u){
     const ticket=opened=Symbol(),all=u.geral,path=all?'/api/geral':'/api/chat',title=u.nome,label=all?'Mensagem para todos':'Mensagem para '+u.nome
     let msgs=[],last=0,moved=Date.now(),timer,busy=false,older=false,line=false
-    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:label,autocomplete:'off'}),go=el('button',{className:'go',textContent:'Enviar'})
-    log.setAttribute('role','log');log.setAttribute('aria-label',title);input.setAttribute('aria-label',label);err.setAttribute('role','alert')
+    const log=el('div',{className:'log',tabIndex:0}),err=el('p',{className:'err'}),input=el('input',{maxLength:500,placeholder:label,autocomplete:'off',enterKeyHint:'send'}),go=el('button',{className:'go'},...drawn('Enviar','M3 20.500 21.500 12 3 3.500V10l12 2-12 2z'))
+    go.setAttribute('aria-label','Enviar');log.setAttribute('role','log');log.setAttribute('aria-label',title);input.setAttribute('aria-label',label);err.setAttribute('role','alert')
     const day=m=>new Date(m.quando*1000).toDateString()
     const dayName=m=>{const d=new Date(m.quando*1000),n=new Date(),y=new Date();y.setDate(n.getDate()-1);return d.toDateString()===n.toDateString()?'Hoje':d.toDateString()===y.toDateString()?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()!==n.getFullYear()&&{year:'numeric'})})}
     // a mensagem e o que vem antes dela: dia, "novas mensagens" e o nome de quem começou a falar
@@ -114,12 +127,15 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       if(document.visibilityState==='visible'&&still<600e3)timer=setTimeout(poll,still>60e3?30e3:all?15e3:10e3)
     }
     wake=()=>{if(!live())return;const still=Date.now()-moved;moved=Date.now();if(!timer||still>60e3)poll()}
+    // Enter envia, menos quando ele está confirmando uma palavra no teclado japonês
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();form.requestSubmit()}}
+    log.onclick=()=>{if(touch.matches)input.blur()}
     input.oninput=log.onpointerdown=log.onkeydown=()=>wake()
     const form=el('form',{onsubmit:async e=>{
       e.preventDefault();const texto=input.value.trim();if(!texto||go.disabled)return
-      go.disabled=true;err.textContent=''
+      go.disabled=true;err.textContent='';if(touch.matches)input.blur() // fecha o teclado do celular
       try{add([await send(path,all?{texto}:{para:u.id,texto})]);input.value='';log.scrollTop=log.scrollHeight}catch(x){err.textContent=x.message}
-      go.disabled=false;input.focus()
+      go.disabled=false;if(!touch.matches)input.focus()
     }},input,go)
     // o nome do chat geral: qualquer pessoa muda, e a troca aparece na conversa
     const top=el('header'),shut=close(()=>box.close())
@@ -130,7 +146,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
       top.replaceChildren(el('div',{className:'nm'},h,pen),shut);log.setAttribute('aria-label',u.nome);box.setAttribute('aria-label',u.nome)
     }
     function edit(){
-      const field=el('input',{value:u.nome,maxLength:30,autocomplete:'off'}),save=el('button',{className:'go',textContent:'Salvar'}),back=()=>{name();top.querySelector('.pen').focus()}
+      const field=el('input',{value:u.nome,maxLength:30,autocomplete:'off',enterKeyHint:'done'}),save=el('button',{className:'go',textContent:'Salvar'}),back=()=>{name();top.querySelector('.pen').focus()}
       field.setAttribute('aria-label','Nome do chat')
       field.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();back()}}
       top.replaceChildren(el('form',{onsubmit:async e=>{
@@ -144,7 +160,8 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     box.className='chat';box.setAttribute('aria-label',all?title:'Conversa com '+u.nome)
     box.replaceChildren(top,log,err,form)
     if(!box.open)box.showModal()
-    input.focus();poll()
+    if(!touch.matches)input.focus()
+    fit();poll()
   }
 
   function want(id){
