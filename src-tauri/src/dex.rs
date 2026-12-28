@@ -203,7 +203,8 @@ pub fn cover(id: &str) -> R<Vec<u8>> {
 
 /// Os títulos lidos e o que chegou ao MangaDex há pouco; quem escolhe as sugestões são as telas.
 pub fn releases(refs: &[String]) -> R<Value> {
-    refs.iter().try_for_each(|r| uuid(r))?;
+    // um id inválido no histórico não derruba os outros
+    let refs: Vec<&String> = refs.iter().filter(|r| uuid(r).is_ok()).collect();
     if refs.is_empty() {
         return Ok(json!({"read": [], "fresh": []}));
     }
@@ -405,6 +406,10 @@ mod tests {
         assert_eq!((&m["authors"], &m["tags"]), (&json!([{"id": "a", "name": "Fulano"}]), &json!(["Drama"])));
     }
 
+    #[test]
+    fn id_invalido_nao_derruba_lancamentos() {
+        assert_eq!(releases(&["1828".into()]).unwrap(), json!({"read": [], "fresh": []}));
+    }
     #[test]
     fn identificadores_e_host() {
         assert!(uuid("220761ad-77f1-4e59-8a4b-86c1f0653440").is_ok());
