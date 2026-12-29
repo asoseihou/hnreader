@@ -22,11 +22,22 @@ function named(text) {
   const name = text.trim().normalize('NFKC');
   return { name, key: name.toLowerCase(), ok: /^[\p{L}\p{N}_]{3,16}$/u.test(name) };
 }
+// Nome novo só com letras latinas ou japonesas: o "А" russo é igual ao "A" e serviria para se passar por outra pessoa.
+const clear = name => /^[\p{Script=Latin}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー0-9_]+$/u.test(name);
 
 async function hash(password, salt = crypto.randomBytes(16).toString('hex')) {
   return `${salt}:${(await scrypt(password.normalize('NFKC'), salt, 32)).toString('hex')}`;
 }
 const matches = async (password, saved) => same(await hash(password, saved.split(':')[0]), saved);
+
+const NOBODY = hash(crypto.randomBytes(16).toString('hex')); // para nome que não existe a conta demora igual e não se denuncia
+
+// Quem tem IPv6 recebe uma rede inteira e trocaria de endereço a cada tentativa: vale o começo dele, que é a rede.
+function network(ip) {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail = ''] = ip.split('::'), a = head.split(':').filter(Boolean), b = tail.split(':').filter(Boolean);
+  return [...a, ...(ip.includes('::') ? Array(Math.max(0, 8 - a.length - b.length)).fill('0') : []), ...b].slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':');
+}
 
 // Conta a tentativa antes de conferir a senha; a contagem recomeça depois de 15 minutos.
 async function limit(key, max) {
@@ -74,19 +85,21 @@ async function login(req, res) {
   const create = req.query.criar === '1', reset = !create && req.query.esqueci === '1', mode = create ? 'criar' : reset ? 'esqueci' : 'entrar';
   if (req.method === 'GET') return page(res, 200, mode);
   if (req.method !== 'POST') return page(res, 405, mode, 'Pedido inválido.');
-  let body = req.body;
+  let body;
+  try { body = req.body; } catch { return page(res, 400, mode, 'Pedido inválido.'); } // a Vercel só lê o corpo aqui, e corpo quebrado dá erro
   if (typeof body === 'string') body = Object.fromEntries(new URLSearchParams(body));
-  const field = k => typeof body?.[k] === 'string' ? body[k] : '';
+  const field = k => typeof body?.[k] === 'string' ? body[k].slice(0, 300) : '';
   const { name, key, ok } = named(field('nome')), password = field('senha');
   try {
     if (!ok) return page(res, 400, mode, BAD_NAME, name.slice(0, 16));
     if (password.length > 200) return page(res, 400, mode, 'Senha longa demais.', name);
     // a Vercel escreve x-forwarded-for; quem acessa não consegue forjar
-    await limit('ip:' + String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), 30);
+    await limit('ip:' + network(String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()), 30);
     let id, at;
     if (create) {
       const invite = (process.env.LEITOR_PASSWORD || '').trim();
       if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, mode, 'Senha do convite incorreta.', name);
+      if (!clear(name)) return page(res, 400, mode, BAD_NAME, name);
       if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
       const [row] = await db.query('insert into usuarios(nome, chave, senha) values($1, $2, $3) on conflict(chave) do nothing returning id', [name, key, await hash(password)]);
       if (!row) return page(res, 409, mode, 'Esse nome já existe. Escolha outro.', name);
@@ -105,7 +118,7 @@ async function login(req, res) {
     } else {
       await limit('nome:' + key, 10);
       const [row] = await db.query('select id, senha from usuarios where chave = $1', [key]);
-      if (!row || !await matches(password, row.senha)) return page(res, 401, mode, 'Nome ou senha incorretos.', name);
+      if (!await matches(password, row?.senha || await NOBODY) || !row) return page(res, 401, mode, 'Nome ou senha incorretos.', name);
       id = row.id;
       await db.query(`delete from tentativas where chave = $1 or desde < now() - interval '1 day'`, ['nome:' + key]);
     }
@@ -122,4 +135,4 @@ async function login(req, res) {
 // Quando o login deste pedido foi feito.
 const since = req => +/(?:^|;\s*)leitor_auth=\d+\.(\d+)\./.exec(req.headers.cookie || '')?.[1] - DAYS_30;
 
-module.exports = { named, BAD_NAME, userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };
+module.exports = { named, clear, BAD_NAME, userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };

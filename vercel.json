@@ -20,6 +20,18 @@
       ]
     },
     {
+      "source": "/capa",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+      ]
+    },
+    {
+      "source": "/page",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+      ]
+    },
+    {
       "source": "/",
       "headers": [
         { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data: blob: https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }

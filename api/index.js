@@ -154,6 +154,10 @@ module.exports = async function handler(req, res) {
   const q = parsed.query;
   req.query = q;
 
+  // outro site não pode mandar pedido em nome de quem está com o login aberto aqui
+  // navegador antigo não manda sec-fetch-site: vale o origin, que vem "null" no nosso próprio login por causa do no-referrer
+  const from = req.headers['sec-fetch-site'], origin = req.headers.origin || 'null';
+  if (req.method !== 'GET' && (from ? from === 'cross-site' : origin !== 'null' && origin.replace(/^https?:\/\//, '') !== req.headers.host)) return res.status(403).json({ error: 'Pedido recusado.' });
   if (pathname === '/api/auth') return auth.login(req, res);
   // O middleware já barra quem não entrou; a função confere de novo.
   const me = auth.userOf(req);
@@ -173,7 +177,7 @@ module.exports = async function handler(req, res) {
         const queryText = String(q.q || '').trim();
         const source = String(q.source || '').trim().toLowerCase();
         if (!source || source === 'mangadex') {
-          return res.status(200).json(catalog().search({ q: queryText, type: q.type, status: q.status, order: q.order, page: parseInt(q.page, 10), genres: [q.genre || []].flat() }));
+          return res.status(200).json(catalog().search({ q: queryText, type: q.type, status: q.status, order: q.order, page: parseInt(q.page, 10), genres: [q.genre || []].flat().slice(0, 20) }));
         }
         if (!queryText) {
           return res.status(200).json({ total: POPULAR_MANGA.length, page: 0, size: POPULAR_MANGA.length, rows: POPULAR_MANGA });

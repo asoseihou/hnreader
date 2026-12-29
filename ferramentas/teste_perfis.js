@@ -27,6 +27,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert.equal((await form('/api/auth', { nome: 'ana', senha: 'senha-longa-1' })).status, 303);
   assert.equal((await form('/api/auth', { nome: 'ana', senha: 'errada-mesmo' })).status, 401);
   assert.ok(!JSON.stringify((await pg.query('select * from usuarios')).rows).includes('senha-longa-1'));
+  // ataques: letra russa igual à latina, pedido vindo de outro site, tentativas trocando de IPv6 na mesma rede, nome inexistente que responde mais rápido
+  for (const n of ['\u0410na', '\u0391na']) assert.equal((await create(n)).status, 400, n);
+  assert.equal((await create('\u1d2c\u207f\u1d43')).status, 409); const kana = await create('ルイス'); assert.equal(kana.status, 303);
+  assert.equal((await send('/api/me', ana, { nome: '\u0410nna' })).status, 400);
+  const outside = h => fetch(url + '/api/geral', { method: 'POST', headers: { cookie: ana, 'Content-Type': 'application/json', ...h }, body: '{"apagar":1}' }).then(r => r.status);
+  assert.deepEqual(await Promise.all([{ 'sec-fetch-site': 'cross-site' }, { origin: 'https://mal.exemplo' }, { 'sec-fetch-site': 'same-origin', origin: 'null' }, { origin: 'null' }, { origin: url }].map(outside)), [403, 403, 200, 200, 200]);
+  let six; for (let i = 0; i < 31; i++) six = (await form('/api/auth', { nome: 'rede' + i, senha: 'x' }, `2001:db8:1:2:${i + 1}::1`)).status; assert.equal(six, 429);
+  assert.equal((await form('/api/auth', { nome: 'outra', senha: 'x' }, '2001:db8:1:3::1')).status, 401);
+  const slow = async nome => { const t = performance.now(); await form('/api/auth', { nome, senha: 'errada-1' }, '3.3.3.3'); return performance.now() - t; };
+  { let real = 1e9, none = 1e9; for (let i = 0; i < 4; i++) { real = Math.min(real, await slow('kana' + 'x'.repeat(i))); none = Math.min(none, await slow('ルイス')); } assert.ok(real > none / 3, `nome inexistente responde rápido demais: ${real} x ${none}`); }
+  for (const p of ['/capa?id=x', '/page?n=0']) assert.match((await get(p, ana)).headers.get('content-security-policy'), /sandbox/);
+  await pg.query('delete from tentativas');
   // conta, chat, sincronização e filtros não abrem o catálogo; a busca abre, e os filtros prontos batem com ele
   const opened = () => !!require.cache[require.resolve('../api/_catalog')];
   for (const p of ['/api/me', '/api/geral', '/api/social']) assert.equal((await get(p, ana)).status, 200, p);

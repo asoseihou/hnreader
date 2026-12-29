@@ -1,7 +1,7 @@
 // Perfil, foto, Social e sincronização. Nada aqui consulta o banco em laço: ele dorme quando ninguém usa.
 const db = require('./_db');
 const catalog = () => require('./_catalog'); // só quando houver título para mostrar
-const { limit, newCode, alive, named: readName, BAD_NAME } = require('./_auth');
+const { limit, newCode, alive, named: readName, clear, BAD_NAME } = require('./_auth');
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o banco grátis tem 1 GB para todos
@@ -169,7 +169,7 @@ async function manage(me, body) {
 // Muda também o nome usado para entrar; histórico, conversas e login continuam, porque são ligados ao número da conta.
 async function rename(me, text) {
   const { name, key, ok } = readName(typeof text === 'string' ? text : '');
-  if (!ok) throw db.fail(BAD_NAME, 400);
+  if (!ok || !clear(name)) throw db.fail(BAD_NAME, 400);
   const [u] = await db.query('update usuarios set nome = $2, chave = $3 where id = $1 and not exists(select 1 from usuarios where chave = $3 and id <> $1) returning id', [me, name, key])
     .catch(e => { if (e.code === '23505') return []; throw e; }); // duas pessoas pedindo o mesmo nome juntas
   if (!u) throw db.fail('Esse nome já existe. Escolha outro.', 409);
