@@ -168,10 +168,11 @@ module.exports = async function handler(req, res) {
   if (!me) return res.status(401).json({ error: 'Entre na sua conta.' });
   res.setHeader('Cache-Control', 'private, no-cache');
 
+  let removed = false;
   try {
     if (pathname === '/api/sair' && req.method === 'POST') { auth.logout(res); return res.status(200).json({ ok: true }); }
     if (!await users.exists(me, auth.since(req))) { auth.logout(res); return res.status(401).json({ error: 'Entre de novo na sua conta.' }); }
-    if (await users.handle(req, res, pathname, me)) return;
+    if (await users.handle(req, res, pathname, me).catch(e => { removed = e.status === 401; throw e; })) return;
     switch (pathname) {
       case '/api/sources':
         res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -326,8 +327,9 @@ module.exports = async function handler(req, res) {
         return res.status(404).json({ error: `Rota não encontrada: ${pathname}` });
     }
   } catch (err) {
-    const status = err.status || 502;
-    if (status === 401) auth.logout(res); // conta removida: sem apagar o login, a página recarregaria sem parar
+    if (removed) auth.logout(res); // conta removida: sem apagar o login, a página recarregaria sem parar
+    // 401 de uma fonte não é daqui: a tela entenderia que a pessoa saiu da conta
+    const status = err.status === 401 && !removed ? 502 : err.status || 502;
     return res.status(status).json({ error: err.message || 'Erro interno' });
   }
 };

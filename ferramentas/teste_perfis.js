@@ -292,6 +292,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const odd = device(ana); await odd.sync(); assert.equal(odd.w.WEB.strayed(), false);
   odd.readTo('ext:MangaPill:1', 'n:1', 1); odd.readTo('mal:5.0', 'n:1', 1); odd.readTo('mal:9', 'n:1', 1); await odd.sync();
   assert.equal((await pg.query("select 1 from leituras where usuario = $1 and chave = 'mal:9'", [+id])).rows.length, 1); assert.equal(odd.w.WEB.unsent(), false);
+  // um registro que o banco não aceita (emoji cortado, caractere nulo) ou grande demais não trava os outros
+  { const gil = jar(await create('Gil')), g = device(gil), kept = async () => (await pg.query("select chave, doc from leituras where usuario = $1 order by chave", [+/leitor_web=(\d+)/.exec(gil)[1]])).rows;
+    g.readTo('mal:1', 't:fim \ud83d', 2, 3, 'a\u0000b \\u0000 \ud83d\ude00'); g.readTo('mal:2', 'n:1', 2); g.readTo('ext:mangadex:\ud83d', 'n:1', 1); await g.sync();
+    assert.deepEqual((await kept()).map(r => r.chave), ['mal:1', 'mal:2']); assert.equal((await kept())[0].doc.p.title, 'ab \\u0000 \ud83d\ude00'); assert.equal(g.w.WEB.unsent(), false);
+    g.readTo('mal:3', 'n:1', 1, 3, 'x'.repeat(160000)); g.readTo('mal:4', 'n:1', 1); await g.sync();
+    assert.deepEqual((await kept()).map(r => r.chave), ['mal:1', 'mal:2', 'mal:4']); assert.equal(g.w.WEB.unsent(), true, 'o que não subiu não pode ser apagado ao sair');
+    // fonte que responde 401 não tira a pessoa da conta
+    { const src = require('../api/_sources'), real = src.detail; src.detail = async () => { throw Object.assign(Error('fonte'), { status: 401 }); };
+      const r = await get('/api/ext?source=mangadex&id=x', gil); src.detail = real; assert.equal(r.status, 502); assert.equal(r.headers.get('set-cookie'), null); }
+    g.box.set('leitor', '{"modes":{"mal:1":"scroll"},"mode":"double"}'); g.box.set('leitor_dados_antigo', '{}');
+    // resposta que chega depois de sair da conta não recria os dados: a próxima entrada ficaria sem o histórico
+    const late = device(gil), sending = late.sync(); late.w.WEB.forget(); late.w.document.cookie = ''; await assert.rejects(sending, /outra aba/); g.w.WEB.forget(); assert.deepEqual([g.box.get('leitor'), g.box.has('leitor_dados_antigo')], ['{"mode":"double"}', false]); assert.equal(late.box['leitor_dados:' + /leitor_web=(\d+)/.exec(gil)[1]], undefined); }
   odd.w.document.cookie = 'leitor_web=999'; assert.equal(odd.w.WEB.strayed(), true);
   // conta removida que outra instância ainda lembra: a recusa apaga o login, senão a página recarrega sem parar
   const gone = jar(await form('/api/auth?criar=1', { nome: 'Some', senha: 'senha-longa-1', convite: 'convite-de-teste' }, '9.9.6.1')); assert.equal((await get('/api/me', gone)).status, 200);

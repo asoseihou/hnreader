@@ -107,6 +107,7 @@ async function login(req, res) {
     // hora de antes de ler a senha: login com a senha antiga no meio de uma troca não passa por mais novo que ela
     let id, at = Math.floor(Date.now() / 1000);
     if (create) {
+      await limit('convite', 300); // teto somando todas as redes: o convite é um só
       const invite = (process.env.LEITOR_PASSWORD || '').trim();
       if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, mode, 'Senha do convite incorreta.', name);
       if (!clear(name)) return page(res, 400, mode, BAD_NAME, name);

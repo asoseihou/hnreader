@@ -5,7 +5,9 @@ const { limit, newCode, alive, named: readName, clear, BAD_NAME } = require('./_
 
 const ICONS = ['gato', 'onigiri', 'lua', 'espada', 'fantasma', 'peixe', 'fuji', 'livro', 'daruma', 'flor', 'raio', 'cha'];
 const PHOTO = 40000, ROWS = 200, DOC = 150000, TITLES = 5000, SPACE = 15e6; // o banco grátis tem 1 GB para todos
-const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s;
+const KEY = /^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:[^\0\p{Cs}]{1,200})$/u;
+// texto que o jsonb recusa, como o JSON o escreve: caractere nulo e metade de emoji
+const ODD = /\\(u0000|ud[89a-f][0-9a-f]{2}|.)/g, storable = text => text.replace(ODD, (all, x) => x.length > 1 ? '' : all);
 const FRESH = `m.quando > now() - interval '6 hours'`; // mensagem mais velha que isso não aparece e é apagada
 // Não lidas do chat geral, contadas até 10: a tela mostra "9+". Conta nova não recebe o passado como novidade.
 const UNREAD = `(select count(*)::int from (select 1 from geral g where g.nome_antes is null and g.apagada is null and g.de <> $1::int and g.id > coalesce((select ate from geral_lida where usuario = $1::int), 0)
@@ -30,12 +32,13 @@ async function sync(me, body) {
   if (body?.conta != null && body.conta !== me) throw db.fail('A conta mudou em outra aba.', 409); // aba antiga misturaria duas contas
   if (!Array.isArray(rows) || rows.length > ROWS || !int(since)) throw db.fail('Pedido inválido.', 400);
   const seen = new Set();
-  const clean = rows.map(row => {
+  const clean = rows.flatMap(row => {
     const [key, base, doc] = Array.isArray(row) ? row : [];
-    if (typeof key !== 'string' || !KEY.test(key) || seen.has(key) || !int(base) || !doc || typeof doc !== 'object' || Array.isArray(doc) || JSON.stringify(doc).length > DOC) throw db.fail('Leitura inválida.', 400);
+    if (typeof key !== 'string' || !KEY.test(key) || seen.has(key) || !int(base) || !doc || typeof doc !== 'object' || Array.isArray(doc)) throw db.fail('Leitura inválida.', 400);
     seen.add(key);
-    const at = Number(doc.p?.updated);
-    return { key, base, doc, lido: Number.isFinite(at) && at > 0 ? at : null };
+    const text = JSON.stringify(doc), at = Number(doc.p?.updated);
+    if (text.length > DOC) return []; // fica no aparelho, sem travar as outras
+    return [{ key, base, doc: JSON.parse(storable(text)), lido: Number.isFinite(at) && at > 0 ? at : null }];
   });
   // Só grava por cima da versão que este aparelho conhecia; o resto volta para ele juntar.
   // Um comando só: a linha da conta fica travada até o fim, e dois aparelhos ao mesmo tempo entram em fila sem perder revisão.

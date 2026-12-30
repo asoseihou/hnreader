@@ -83,7 +83,7 @@ if(account){
   const print=o=>{const t=JSON.stringify(o);let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return t.length+'.'+h}
   const alone=(key,o)=>{const d={prog:{},done:{},seen:{},list:{},gone:{},off:{},wiped:{}};unpack(d,key,o);return print(pack(d,key))}
   // a mesma regra do servidor: uma chave que ele recusa travaria o envio de todas as outras
-  const VALID=/^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s
+  const VALID=/^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:[^\0\p{Cs}]{1,200})$/u
   const pending=d=>[...new Set(['meta','avisos',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...Object.keys(d.wiped),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].filter(k=>VALID.test(k)).flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
   { // o que este navegador já tinha visto ou apagado antes de ir para a conta
     const d=read(),had=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return []}}
@@ -104,6 +104,7 @@ if(account){
         const uso=[...used].map(([k,v])=>[...k.split(' '),...v]);used.clear()
         let r;try{r=await call('/api/sync',{method:'POST',keepalive:keepalive&&size<50e3,headers:{'Content-Type':'application/json'},body:JSON.stringify({conta:+account,since:d.sync.rev,rows:rows.map(r=>[r.key,d.sync.rows[r.key]?.[0]||0,r.o]),uso})})}
         catch(e){for(const [s,v,b,n] of uso)count(s+' '+v,b,n);throw e}
+        if(signedIn()!==account)throw Error('A conta mudou em outra aba.') // gravar agora recriaria os dados que a saída apagou
         const n=read(),ok=new Set(r.ok)
         for(const x of rows)if(ok.has(x.key))n.sync.rows[x.key]=[r.rev,x.h]
         for(const [key,rev,doc] of r.rows){
@@ -148,7 +149,8 @@ if(account){
 
   window.WEB={
     sync,strayed:()=>signedIn()!==account,unsent:()=>pending(read()).length>0,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
-    forget(){for(const k of [KEY,'leitor_lancamentos'])localStorage.removeItem(k)},
+    // o modo de leitura fica guardado por mangá e contaria a quem usar o navegador depois o que foi lido
+    forget(){for(const k of [KEY,'leitor_lancamentos','leitor_dados_antigo'])localStorage.removeItem(k);const p=JSON.parse(localStorage.getItem('leitor')||'{}');delete p.modes;delete p.shift;localStorage.setItem('leitor',JSON.stringify(p))},
     marks:state=>marks(read(),state),mark(ids,state){const d=read();if(mark(d,ids,state)){save(d);soon()}},
     'GET /api/manga':async({id},signal)=>{
       const m=await call('/api/manga?id='+encodeURIComponent(id),{signal}),d=read(),k='mal:'+m.id

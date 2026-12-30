@@ -126,6 +126,7 @@ fn inside_volume(d: &Value) -> R<std::path::PathBuf> {
 
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
+        .replace('[', "&#91;").replace(']', "&#93;") // [sound:…] e [latex] são comandos para o Anki
 }
 
 fn make_note(d: &Value) -> R<Value> {
@@ -175,9 +176,9 @@ mod tests {
 
     #[test]
     fn cartao_escapa_html() {
-        let d = json!({"term": "<b>", "reading": "a", "meaning": "1\n2", "sentence": "あ<い", "start": 1, "end": 99, "id": "S/v", "page": 3});
+        let d = json!({"term": "<b>[latex]", "reading": "a", "meaning": "1\n2", "sentence": "あ<い", "start": 1, "end": 99, "id": "S/v", "page": 3});
         let f = &make_note(&d).unwrap()["fields"];
         assert_eq!((f["Palavra"].as_str().unwrap(), f["Significado"].as_str().unwrap(), f["Frase"].as_str().unwrap(), f["Fonte"].as_str().unwrap()),
-                   ("&lt;b&gt;", "1<br>2", "あ<b>&lt;い</b>", "S/v · p. 3"));
+                   ("&lt;b&gt;&#91;latex&#93;", "1<br>2", "あ<b>&lt;い</b>", "S/v · p. 3"));
     }
 }

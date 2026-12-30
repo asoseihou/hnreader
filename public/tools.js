@@ -158,7 +158,7 @@ async function releases(force,signal){
   const old=stored('leitor_lancamentos')
   if(!force&&old&&Date.now()-old.at<6*3600e3)return old
   const raw=await api('/api/releases',null,signal),v={at:Date.now(),empty:!raw.read.length,...recommend(raw,[prefs.lang,'pt-br','en'])}
-  if(!v.empty)localStorage.setItem('leitor_lancamentos',JSON.stringify(v));return v
+  if(!v.empty&&!window.WEB?.strayed())localStorage.setItem('leitor_lancamentos',JSON.stringify(v));return v
 }
 const KINDS={autor:'De autores que você leu',editora:'De editoras que você leu',parecido:'Parecidos com o que você lê'}
 // Lançamento apagado não volta; os capítulos são apagados no servidor.
