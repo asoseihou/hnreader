@@ -15,7 +15,16 @@ fn file() -> PathBuf {
 fn new_key() -> String {
     URL_SAFE_NO_PAD.encode(random(24))
 }
+/// Fica na memória: ler o arquivo no meio de uma gravação trocaria a chave e desligaria os celulares.
+static CONFIG: Mutex<Option<(bool, String)>> = Mutex::new(None);
 fn config() -> R<(bool, String)> {
+    let mut now = CONFIG.lock().unwrap();
+    if now.is_none() {
+        *now = Some(load()?);
+    }
+    Ok(now.clone().unwrap())
+}
+fn load() -> R<(bool, String)> {
     let c = fs::read(file()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     if let Some((on, key)) = c.and_then(|c| Some((c["on"].as_bool()?, c["key"].as_str()?.to_string()))) {
         if key.len() >= 20 {
@@ -23,10 +32,16 @@ fn config() -> R<(bool, String)> {
         }
     }
     let key = new_key();
-    save(false, &key)?;
+    write(false, &key)?;
     Ok((false, key))
 }
 fn save(on: bool, key: &str) -> R<()> {
+    let mut now = CONFIG.lock().unwrap();
+    write(on, key)?;
+    *now = Some((on, key.into()));
+    Ok(())
+}
+fn write(on: bool, key: &str) -> R<()> {
     Ok(fs::write(file(), json!({"on": on, "key": key}).to_string())?)
 }
 

@@ -186,7 +186,7 @@ pub fn save_word(d: &Value) -> R<()> {
 pub fn words() -> R<Vec<Row>> {
     let mut out = rows(&connect()?, "SELECT * FROM vocab ORDER BY added DESC LIMIT 1000", [])?;
     for r in &mut out {
-        let v = serde_json::from_str(str(r, "box"))?;
+        let v = serde_json::from_str(str(r, "box")).unwrap_or(Value::Null); // uma palavra estragada não esconde as outras
         r.insert("box".into(), v);
     }
     Ok(out)

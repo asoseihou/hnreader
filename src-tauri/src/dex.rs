@@ -60,7 +60,7 @@ impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
                     data.remove(&k);
                 }
             }
-            data.entry(key).or_default().clone()
+            data.entry(key.clone()).or_default().clone()
         };
         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((until, v)) = &*slot {
@@ -68,7 +68,7 @@ impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
                 return Ok(v.clone());
             }
         }
-        let v = load()?;
+        let v = load().inspect_err(|_| self.drop(&key))?; // falha não ocupa vaga
         *slot = Some((Instant::now() + self.ttl, v.clone()));
         Ok(v)
     }
@@ -104,7 +104,7 @@ fn api(path: &str, query: &[(&str, &str)]) -> R<Value> {
     match r.status().as_u16() {
         200 => r.body_mut().with_config().limit(50_000_000).read_json().map_err(|_| E::Source("Resposta inválida do MangaDex.".into())),
         403 | 429 => {
-            let until = r.headers().get("X-RateLimit-Retry-After").and_then(|v| v.to_str().ok()?.parse::<f64>().ok());
+            let until = r.headers().get("X-RateLimit-Retry-After").and_then(|v| v.to_str().ok()?.parse::<f64>().ok()).filter(|t| t.is_finite());
             let pause = until.map_or(60., |t| t - now()).clamp(5., 900.);
             *BLOCKED.lock().unwrap() = Some(Instant::now() + Duration::from_secs_f64(pause));
             source(PAUSE)
@@ -157,7 +157,7 @@ pub fn find(mal_id: i64, names: Vec<String>) -> R<Option<String>> {
 
 fn sheet(id: &str) -> R<Value> {
     uuid(id)?;
-    MANGAS.get(id.into(), || Ok(api(&format!("/manga/{id}"), &[])?["data"]["attributes"].take()))
+    MANGAS.get(id.into(), || Ok(api(&format!("/manga/{id}"), &[])?["data"]["attributes"].clone()))
 }
 
 /// Só o que as telas usam de uma ficha: autores, etiquetas, site da edição original e capa.
@@ -233,7 +233,7 @@ pub fn languages(id: &str) -> R<Vec<String>> {
 
 /// Onde comprar ou ler com licença, segundo a ficha do MangaDex.
 pub fn official(id: &str) -> R<Vec<Value>> {
-    let links = sheet(id)?["links"].take();
+    let links = sheet(id)?["links"].clone();
     Ok([("raw", "Edição original"), ("engtl", "Edição em inglês"), ("bw", "BookWalker"), ("ebj", "eBookJapan"), ("amz", "Amazon")].iter().filter_map(|(k, name)| {
         let v = links[*k].as_str().filter(|v| !v.is_empty())?;
         let url = if *k == "bw" { format!("https://bookwalker.jp/{v}") } else { v.to_string() };
@@ -251,10 +251,10 @@ fn load_chapters(id: &str, lang: &str) -> R<Vec<Row>> {
     let (mut all, mut offset) = (vec![], 0);
     while offset < 10_000 {
         // teto de paginação da API
-        let mut r = api(&format!("/manga/{id}/feed"), &[("translatedLanguage[]", lang), ("order[volume]", "asc"), ("order[chapter]", "asc"),
+        let r = api(&format!("/manga/{id}/feed"), &[("translatedLanguage[]", lang), ("order[volume]", "asc"), ("order[chapter]", "asc"),
             ("includes[]", "scanlation_group"), ("includeFuturePublishAt", "0"), ("limit", "500"), ("offset", &offset.to_string())])?;
         let total = r["total"].as_u64().unwrap_or(0) as usize;
-        let Value::Array(data) = r["data"].take() else { break };
+        let Value::Array(data) = r["data"].clone() else { break };
         if data.is_empty() {
             break;
         }
@@ -378,6 +378,13 @@ mod tests {
             v["url"] = "https://x".into();
         }
         v.as_object().unwrap().clone()
+    }
+    #[test]
+    fn falha_nao_ocupa_vaga() {
+        let c: Cache<u8, u8> = Cache::new(60, 2);
+        assert!((0..9).all(|k| c.get(k, || source("fora do ar")).is_err()));
+        assert_eq!(c.data.lock().unwrap().len(), 0);
+        assert_eq!(c.get(1, || Ok(7)).unwrap(), 7);
     }
     fn ids(v: Vec<Row>) -> String {
         v.iter().map(|c| str(c, "id")).collect::<Vec<_>>().join(" ")

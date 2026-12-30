@@ -47,7 +47,10 @@ pub fn serve(l: TcpListener, lan: bool) -> R<JoinHandle<()>> {
 fn same_site(h: &HeaderMap, me: SocketAddr, lan: bool) -> bool {
     let host = |v: &str| v == me.to_string() || (!lan && v == format!("localhost:{}", me.port()));
     let get = |k| h.get(k).map(|v: &header::HeaderValue| v.to_str().unwrap_or("?"));
-    get(header::HOST).is_some_and(host) && get(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://").is_some_and(host))
+    // <img> de outro site não manda Origin, mas o navegador avisa de onde veio; abrir um link daqui em uma aba continua valendo
+    let named = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let outside = matches!(named("sec-fetch-site"), "cross-site" | "same-site") && named("sec-fetch-dest") != "document";
+    !outside && get(header::HOST).is_some_and(host) && get(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://").is_some_and(host))
 }
 
 async fn answer(from: SocketAddr, me: SocketAddr, lan: bool, r: Request) -> Response {
@@ -422,6 +425,14 @@ fn so_aceita_o_proprio_endereco() {
     assert!(ask("127.0.0.1:4180", None, true) && ask("localhost:4180", Some("http://localhost:4180"), false));
     assert!(!ask("localhost:4180", None, true) && !ask("evil.com", None, false) && !ask("127.0.0.1:4180", Some("https://evil.com"), false) && !ask("127.0.0.1:4180", Some("null"), false));
     assert!(!same_site(&HeaderMap::new(), me, false));
+    let seen = |site: &str, dest: &str| {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "127.0.0.1:4180".parse().unwrap());
+        h.insert("sec-fetch-site", site.parse().unwrap());
+        h.insert("sec-fetch-dest", dest.parse().unwrap());
+        same_site(&h, me, false)
+    };
+    assert!(seen("same-origin", "image") && seen("none", "document") && seen("cross-site", "document") && !seen("cross-site", "image") && !seen("cross-site", "iframe"));
     let q = Query::new("a=%E9%8A%80+x&b=&genre=1&genre=2");
     assert_eq!((q.or("a"), q.need("b").is_err(), q.0.len()), ("銀 x", true, 3));
 }

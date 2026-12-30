@@ -132,7 +132,7 @@ pub fn wrapped(period: &str) -> R<Value> {
     genres.truncate(5);
     let mut bars: BTreeMap<&str, i64> = BTreeMap::new();
     for (d, n) in &per_day {
-        *bars.entry(if period == "mes" { d } else { &d[..7] }).or_default() += n;
+        *bars.entry(if period == "mes" { d } else { d.get(..7).unwrap_or(d) }).or_default() += n;
     }
     Ok(json!({"pages": per_day.values().sum::<i64>(), "days": per_day.len(), "streak": streak(per_day.keys()), "titles": per_key.len(),
               "opened": opened, "finished": finished, "genres": genres, "top": top, "bars": bars.into_iter().collect::<Vec<_>>()}))

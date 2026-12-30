@@ -83,9 +83,14 @@ pub fn library() -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// Arquivo baixado da internet pode ser enorme de propósito e acabar com a memória.
+fn small(p: &Path, max: u64) -> R<()> {
+    if fs::metadata(p)?.len() > max { bad("Arquivo grande demais") } else { Ok(()) }
+}
+
 pub fn volume(id: &str) -> R<Value> {
     let folder = inside(&dirs().lib, id)?;
-    let read: Value = match fs::read(mokuro(&folder)) {
+    let read: Value = match small(&mokuro(&folder), 50_000_000).and_then(|_| Ok(fs::read(mokuro(&folder))?)) {
         Ok(b) => serde_json::from_slice(&b)?,
         Err(_) => Value::Null,
     };
@@ -101,6 +106,7 @@ pub fn volume(id: &str) -> R<Value> {
 pub fn page(id: &str, img: &str) -> R<(Vec<u8>, &'static str)> {
     let p = inside(&inside(&dirs().lib, id)?, img)?;
     let Some((_, kind)) = IMAGES.iter().find(|(e, _)| *e == ext(&p)) else { return bad("Não é imagem") };
+    small(&p, 100_000_000)?;
     Ok((fs::read(p)?, kind))
 }
 
