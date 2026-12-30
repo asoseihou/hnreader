@@ -252,13 +252,13 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     }catch(e){if(opened===ticket)box.replaceChildren(top,el('p',{textContent:e.message}),back)}
   }
   function settings(){
-    const err=el('p',{className:'err'}),gallery=el('div',{className:'gal'}),shot=el('div',{className:'row'});err.setAttribute('role','alert')
+    const ticket=opened,err=el('p',{className:'err'}),gallery=el('div',{className:'gal'}),shot=el('div',{className:'row'});err.setAttribute('role','alert')
     const change=async(path,body)=>{err.textContent='';try{me=await send(path,body);paint();draw();return true}catch(e){err.textContent=e.message;return false}}
     const file=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',hidden:true,onchange:async()=>{const f=file.files[0];file.value='';if(!f)return;err.textContent='';try{await change('/api/foto',{data:await shrink(f)})}catch(e){err.textContent=e.message}}})
     const draw=()=>{
       gallery.replaceChildren(...Object.keys(IC).map(k=>{const b=el('button',{title:k,onclick:async()=>{if(me.foto_v&&!await change('/api/foto',{data:null}))return;change('/api/me',{icone:k})}},svg(k));b.setAttribute('aria-label','Ícone '+k);b.setAttribute('aria-pressed',!me.foto_v&&me.icone===k);return b}))
       shot.replaceChildren(el('button',{textContent:me.foto_v?'Trocar a foto':'Enviar uma foto',onclick:()=>file.click()}),file,...(me.foto_v?[el('button',{textContent:'Tirar a foto',onclick:()=>change('/api/foto',{data:null})})]:[]))
-      box.querySelector('.top .av')?.replaceChildren(face(me))
+      if(opened===ticket)box.querySelector('.top .av')?.replaceChildren(face(me)) // a resposta pode chegar com o perfil de outra pessoa aberto
     }
     const tick=(k,t)=>{const c=el('input',{type:'checkbox',checked:me[k],onchange:async()=>{if(!await change('/api/me',{[k]:c.checked}))c.checked=!c.checked}});return el('label',{className:'tick'},c,t)}
     draw()
@@ -275,8 +275,10 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
     const u=new Uint8Array(await o.arrayBuffer());let t='';for(const n of u)t+=String.fromCharCode(n);return btoa(t)
   }
   async function leaveAccount(){
-    try{await WEB.sync()}catch{if(!confirm('Não consegui enviar suas últimas leituras. Sair mesmo assim? Elas continuam guardadas neste navegador.'))return;try{await send('/api/sair',{})}catch{}return location.replace('/api/auth')}
-    try{await send('/api/sair',{});WEB.forget();location.replace('/api/auth')}catch(e){flash(e.message)}
+    // a conta cheia recusa leituras sem dar erro: o que não subiu não pode ser apagado daqui
+    let unsent;try{await WEB.sync();unsent=WEB.unsent()}catch{unsent=true}
+    if(unsent&&!confirm('Não consegui enviar suas últimas leituras. Sair mesmo assim? Elas continuam guardadas neste navegador.'))return
+    try{await send('/api/sair',{});if(!unsent)WEB.forget();location.replace('/api/auth')}catch(e){flash('Você ainda está na conta. '+e.message)}
   }
   mine.onclick=()=>me?person(me.id):load().then(()=>person(me.id)).catch(e=>flash(e.message))
   box.onclick=e=>{const r=box.getBoundingClientRect();if(e.target.closest('a')||e.target===box&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))box.close()}

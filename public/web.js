@@ -1,7 +1,7 @@
 'use strict' // sem isto, as funções daqui vazam e colidem com as de app.js
 // Só no site: estante, progresso e meta ficam no navegador, com as regras de store.rs, e sincronizam com a conta.
 // O login grava o cookie leitor_web com o número da conta; no app do PC ele não existe e este arquivo não faz nada.
-const account=/(?:^|; )leitor_web=(\d+)/.exec(document.cookie)?.[1]
+const signedIn=()=>/(?:^|; )leitor_web=(\d+)/.exec(document.cookie)?.[1],account=signedIn()
 if(account){
   const KEY='leitor_dados:'+account,day=(d=new Date())=>d.toLocaleDateString('en-CA'),now=()=>Date.now()/1000
   const read=()=>({list:{},gone:{},prog:{},seen:{},done:{},news:{},known:{},refs:{},checked:0,goal:0,goalAt:0,off:{},wiped:{},sync:{rev:0,rows:{}},...JSON.parse(localStorage.getItem(KEY)||'{}')})
@@ -9,6 +9,8 @@ if(account){
   // O histórico de antes das contas vai para a primeira conta que entrar neste navegador; a cópia fica guardada.
   const old=localStorage.getItem('leitor_dados')
   if(old&&!localStorage.getItem(KEY)){localStorage.setItem(KEY,old);localStorage.setItem('leitor_dados_antigo',old);localStorage.removeItem('leitor_dados')}
+  // as sugestões guardadas são de quem usou este navegador por último
+  if(localStorage.getItem('leitor_conta')!==account)try{localStorage.removeItem('leitor_lancamentos');localStorage.setItem('leitor_conta',account)}catch{}
   const malId=k=>k.startsWith('mal:')?+k.slice(4):null
   async function titles(rows,id,signal){
     const ids=[...new Set(rows.map(id).filter(Boolean))].slice(0,500)
@@ -80,7 +82,9 @@ if(account){
   }
   const print=o=>{const t=JSON.stringify(o);let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return t.length+'.'+h}
   const alone=(key,o)=>{const d={prog:{},done:{},seen:{},list:{},gone:{},off:{},wiped:{}};unpack(d,key,o);return print(pack(d,key))}
-  const pending=d=>[...new Set(['meta','avisos',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...Object.keys(d.wiped),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
+  // a mesma regra do servidor: uma chave que ele recusa travaria o envio de todas as outras
+  const VALID=/^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:.{1,200})$/s
+  const pending=d=>[...new Set(['meta','avisos',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...Object.keys(d.wiped),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].filter(k=>VALID.test(k)).flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
   { // o que este navegador já tinha visto ou apagado antes de ir para a conta
     const d=read(),had=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return []}}
     if(mark(d,had('leitor_apagados'),2)+mark(d,had('leitor_avisos'),1))save(d)
@@ -98,7 +102,7 @@ if(account){
         const d=read(),all=pending(d),rows=[];let size=0
         for(const r of all){const n=JSON.stringify(r.o).length*3;if(rows.length&&(rows.length>=150||size+n>(keepalive?50e3:1.5e6)))break;size+=n;rows.push(r)}
         const uso=[...used].map(([k,v])=>[...k.split(' '),...v]);used.clear()
-        let r;try{r=await call('/api/sync',{method:'POST',keepalive:keepalive&&size<50e3,headers:{'Content-Type':'application/json'},body:JSON.stringify({since:d.sync.rev,rows:rows.map(r=>[r.key,d.sync.rows[r.key]?.[0]||0,r.o]),uso})})}
+        let r;try{r=await call('/api/sync',{method:'POST',keepalive:keepalive&&size<50e3,headers:{'Content-Type':'application/json'},body:JSON.stringify({conta:+account,since:d.sync.rev,rows:rows.map(r=>[r.key,d.sync.rows[r.key]?.[0]||0,r.o]),uso})})}
         catch(e){for(const [s,v,b,n] of uso)count(s+' '+v,b,n);throw e}
         const n=read(),ok=new Set(r.ok)
         for(const x of rows)if(ok.has(x.key))n.sync.rows[x.key]=[r.rev,x.h]
@@ -143,7 +147,7 @@ if(account){
   addEventListener('online',refresh)
 
   window.WEB={
-    sync,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
+    sync,strayed:()=>signedIn()!==account,unsent:()=>pending(read()).length>0,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
     forget(){for(const k of [KEY,'leitor_lancamentos'])localStorage.removeItem(k)},
     marks:state=>marks(read(),state),mark(ids,state){const d=read();if(mark(d,ids,state)){save(d);soon()}},
     'GET /api/manga':async({id},signal)=>{

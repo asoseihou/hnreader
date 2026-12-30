@@ -51,8 +51,12 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const forge = (key, u, e) => `leitor_auth=${u}.${e}.${crypto.createHmac('sha256', key).update(`leitor:${u}.${e}`).digest('hex')}`;
   for (const c of [`leitor_auth=${+id + 1}.${exp}.${sig}`, forge('convite-de-teste', id, exp), forge(process.env.DATABASE_URL, id, 1000)]) assert.equal((await get('/api/me', c)).status, 401);
   // excesso de tentativas
-  let last; for (let i = 0; i < 12; i++) last = (await form('/api/auth', { nome: 'beto', senha: 'chute-' + i }, '2.2.2.' + i)).status;
-  assert.equal(last, 429);
+  let last; for (let i = 0; i < 12; i++) last = (await form('/api/auth', { nome: 'beto', senha: 'chute-' + i }, '2.2.2.2')).status;
+  assert.equal(last, 429); assert.equal((await form('/api/auth', { nome: 'beto', senha: 'senha-longa-1' }, '2.2.3.1')).status, 303, 'quem erra em uma rede não tranca o dono em outra');
+  await pg.query("insert into tentativas values('nome:beto', 100)"); assert.equal((await form('/api/auth', { nome: 'beto', senha: 'x' }, '2.2.3.2')).status, 429, 'teto por nome'); await pg.query('delete from tentativas');
+  // limite de contas
+  await pg.query("insert into usuarios(nome, chave, senha) select 'cheio' || i, 'cheio' || i, 'x' from generate_series(1, 60) i");
+  assert.equal((await create('Sobra')).status, 403); assert.equal((await create('Ana')).status, 409); await pg.query("delete from usuarios where chave like 'cheio%'");
 
   // cada aparelho é um navegador de mentira rodando static/web.js
   const code = fs.readFileSync(__dirname + '/../static/web.js', 'utf8');
@@ -270,9 +274,28 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert.equal((await get('/api/me', lia)).status, 200); await wait(1100);
   const both = await Promise.all([1, 2].map(() => reset('lia', ' ' + codeNow.toLowerCase() + ' ', 'senha-nova-22'))); assert.deepEqual(both.map(r => r.status).sort(), [303, 401], 'código usado duas vezes');
   const lia2 = jar(both.find(r => r.status === 303)); assert.equal((await get('/api/me', lia2)).status, 200); assert.equal((await get('/api/me', lia)).status, 401, 'login antigo');
+  assert.equal((await get('/api/me', 'leitor_auth=1.99999999999.x; ' + lia)).status, 401, 'cookie falso na frente não revive login antigo');
   assert.equal((await form('/api/auth', { nome: 'Lia', senha: 'senha-longa-1' }, '9.9.9.2')).status, 401); assert.equal((await form('/api/auth', { nome: 'Lia', senha: 'senha-nova-22' }, '9.9.9.2')).status, 303);
   assert.equal((await pg.query('select 1 from leituras where usuario = $1', [liaId])).rows.length, 1, 'histórico continua'); assert.equal((await get('/api/me', ana)).status, 200);
-  let many; for (let i = 0; i < 12; i++) many = (await reset('Lia', 'ERRADO' + i, 'senha-nova-22', '9.9.8.' + i)).status; assert.equal(many, 429);
+  let many; for (let i = 0; i < 12; i++) many = (await reset('Lia', 'ERRADO' + i, 'senha-nova-22', '9.9.8.1')).status; assert.equal(many, 429);
+
+  // contagem de uso: número absurdo ou fonte inventada não entra, e a soma cheia não derruba a sincronização de ninguém
+  const use = (c, uso) => send('/api/sync', c, { since: 0, rows: [], uso }).then(r => r.status);
+  assert.equal(await use(beto, [['mangadex', 'vercel', 0, 2 ** 31 - 1], ['inventada', 'vercel', 1, 1]]), 200);
+  await pg.query("insert into uso values(to_char(now(), 'YYYY-MM'), 'mangadex', 'vercel', 0, 2147483647) on conflict(mes, fonte, via) do update set paginas = 2147483647");
+  assert.equal(await use(ana, [['mangadex', 'vercel', 10, 1]]), 200); assert.equal((await pg.query("select 1 from uso where fonte = 'inventada'")).rows.length, 0);
+  // escondido: quem recebeu mensagem dele o vê, sem leitura, horário nem ordem que denuncie
+  await send('/api/me', lia2, { aparece: false }); assert.equal((await send('/api/chat', lia2, { para: +id, texto: 'oi' })).status, 200);
+  const hid = (await (await get('/api/social', ana)).json()).find(u => u.id === liaId); assert.ok(hid && hid.visto == null && !hid.key && !hid.title, JSON.stringify(hid));
+  // aba antiga com a conta de outra pessoa, e chave que o servidor recusa
+  assert.equal((await send('/api/sync', beto, { conta: +id, since: 0, rows: [] })).status, 409);
+  const odd = device(ana); await odd.sync(); assert.equal(odd.w.WEB.strayed(), false);
+  odd.readTo('ext:MangaPill:1', 'n:1', 1); odd.readTo('mal:5.0', 'n:1', 1); odd.readTo('mal:9', 'n:1', 1); await odd.sync();
+  assert.equal((await pg.query("select 1 from leituras where usuario = $1 and chave = 'mal:9'", [+id])).rows.length, 1); assert.equal(odd.w.WEB.unsent(), false);
+  odd.w.document.cookie = 'leitor_web=999'; assert.equal(odd.w.WEB.strayed(), true);
+  // conta removida que outra instância ainda lembra: a recusa apaga o login, senão a página recarrega sem parar
+  const gone = jar(await form('/api/auth?criar=1', { nome: 'Some', senha: 'senha-longa-1', convite: 'convite-de-teste' }, '9.9.6.1')); assert.equal((await get('/api/me', gone)).status, 200);
+  await pg.query("delete from usuarios where chave = 'some'"); const end = await get('/api/me', gone); assert.equal(end.status, 401); assert.ok(end.headers.getSetCookie().some(c => c.includes('Max-Age=0')));
 
   // sair
   const out = await send('/api/sair', ana, {}); assert.ok(out.headers.getSetCookie().every(c => c.includes('Max-Age=0')));

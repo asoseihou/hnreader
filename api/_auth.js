@@ -4,6 +4,7 @@ const scrypt = require('util').promisify(crypto.scrypt);
 const db = require('./_db');
 
 const DAYS_30 = 30 * 24 * 60 * 60;
+const ACCOUNTS = 50; // cada conta guarda até 15 MB e o banco grátis tem 1 GB
 // O endereço do banco é segredo do servidor e assina as sessões; o convite não serve, porque os convidados o conhecem.
 const secret = () => process.env.DATABASE_URL || '';
 const hmac = (key, text) => crypto.createHmac('sha256', key).update(text).digest();
@@ -11,8 +12,9 @@ const same = (a, b) => crypto.timingSafeEqual(hmac('c', a), hmac('c', b));
 const sign = text => hmac(secret(), 'leitor:' + text).toString('hex');
 
 // Mesma regra do middleware.js: "usuário.validade.assinatura"
+const claim = req => /(?:^|;\s*)leitor_auth=(\d+)\.(\d+)\.([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '');
 function userOf(req) {
-  const m = /(?:^|;\s*)leitor_auth=(\d+)\.(\d+)\.([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '');
+  const m = claim(req);
   return secret() && m && +m[2] > Date.now() / 1000 && same(m[3], sign(`${m[1]}.${m[2]}`)) ? +m[1] : null;
 }
 
@@ -45,6 +47,12 @@ async function limit(key, max) {
     n = case when tentativas.desde < now() - interval '15 minutes' then 1 else tentativas.n + 1 end,
     desde = case when tentativas.desde < now() - interval '15 minutes' then now() else tentativas.desde end returning n`, [key]);
   if (n > max) throw db.fail('Muitas tentativas. Espere 15 minutos.', 429);
+}
+
+// 10 erros por nome em cada rede: quem erra de propósito não tranca o dono, que está em outra. O teto por nome segura quem usa muitas redes.
+async function guess(what, net) {
+  await limit(`${what} ${net}`, 10);
+  await limit(what, 100);
 }
 
 const STYLE = 'body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px Bahnschrift,"Roboto Condensed",system-ui,sans-serif;background:#fff;color:#111}form{border:4px solid #111;padding:26px 24px;width:min(380px,90vw);box-sizing:border-box}h1{margin:0 0 14px;font-size:32px;line-height:1.1}label{display:block;margin:12px 0 4px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border:2px solid #111;border-radius:0}button{margin-top:18px;background:#d5281e;color:#fff;font-weight:700;cursor:pointer}p{margin:14px 0 0}.e{color:#b3130f;font-weight:600}a{color:#111;display:inline-block;padding:10px 0}small{color:#595959}';
@@ -94,33 +102,36 @@ async function login(req, res) {
     if (!ok) return page(res, 400, mode, BAD_NAME, name.slice(0, 16));
     if (password.length > 200) return page(res, 400, mode, 'Senha longa demais.', name);
     // a Vercel escreve x-forwarded-for; quem acessa não consegue forjar
-    await limit('ip:' + network(String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()), 30);
-    let id, at;
+    const net = network(String(req.headers['x-forwarded-for'] || '').split(',')[0].trim());
+    await limit('ip:' + net, 30);
+    // hora de antes de ler a senha: login com a senha antiga no meio de uma troca não passa por mais novo que ela
+    let id, at = Math.floor(Date.now() / 1000);
     if (create) {
       const invite = (process.env.LEITOR_PASSWORD || '').trim();
       if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, mode, 'Senha do convite incorreta.', name);
       if (!clear(name)) return page(res, 400, mode, BAD_NAME, name);
       if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
-      const [row] = await db.query('insert into usuarios(nome, chave, senha) values($1, $2, $3) on conflict(chave) do nothing returning id', [name, key, await hash(password)]);
+      const [row] = await db.query('insert into usuarios(nome, chave, senha, senha_em) select $1, $2, $3, $4 where (select count(*) from usuarios) < $5 on conflict(chave) do nothing returning id', [name, key, await hash(password), at, ACCOUNTS]);
+      if (!row && !(await db.query('select 1 from usuarios where chave = $1', [key])).length) return page(res, 403, mode, 'O site chegou ao limite de contas.', name);
       if (!row) return page(res, 409, mode, 'Esse nome já existe. Escolha outro.', name);
       id = row.id;
     } else if (reset) {
-      await limit('codigo:' + key, 10);
+      await guess('codigo:' + key, net);
       if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
-      at = Math.floor(Date.now() / 1000);
       // gasta o código e troca a senha em um comando só: dois pedidos juntos não usam o mesmo código
       const [row] = await db.query(`with c as (delete from codigos using usuarios u where u.id = codigos.usuario and u.chave = $1 and codigos.codigo = $2 and codigos.ate > now() returning codigos.usuario)
-        update usuarios set senha = $3, senha_em = $4 from c where usuarios.id = c.usuario returning usuarios.id`, [key, digest(field('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '')), await hash(password), at]);
+        update usuarios set senha = $3, senha_em = extract(epoch from clock_timestamp())::int + 2 from c where usuarios.id = c.usuario returning usuarios.id, senha_em`, [key, digest(field('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '')), await hash(password)]);
       if (!row) return page(res, 401, mode, 'Nome ou código incorreto, ou o código venceu. Peça outro.', name);
       id = row.id;
+      at = row.senha_em;
       alive.delete(id);
-      await db.query('delete from tentativas where chave = any($1::text[])', [['nome:' + key, 'codigo:' + key]]);
+      await db.query('delete from tentativas where chave = any($1::text[])', [['nome:' + key, 'codigo:' + key, `nome:${key} ${net}`, `codigo:${key} ${net}`]]);
     } else {
-      await limit('nome:' + key, 10);
+      await guess('nome:' + key, net);
       const [row] = await db.query('select id, senha from usuarios where chave = $1', [key]);
       if (!await matches(password, row?.senha || await NOBODY) || !row) return page(res, 401, mode, 'Nome ou senha incorretos.', name);
       id = row.id;
-      await db.query(`delete from tentativas where chave = $1 or desde < now() - interval '1 day'`, ['nome:' + key]);
+      await db.query(`delete from tentativas where chave = any($1::text[]) or desde < now() - interval '1 day'`, [['nome:' + key, `nome:${key} ${net}`]]);
     }
     cookies(res, id, at);
     res.setHeader('Location', '/');
@@ -132,7 +143,7 @@ async function login(req, res) {
   }
 }
 
-// Quando o login deste pedido foi feito.
-const since = req => +/(?:^|;\s*)leitor_auth=\d+\.(\d+)\./.exec(req.headers.cookie || '')?.[1] - DAYS_30;
+// Quando o login deste pedido foi feito. Lê o mesmo cookie que userOf conferiu: um cookie falso na frente não muda a data.
+const since = req => +claim(req)?.[2] - DAYS_30;
 
 module.exports = { named, clear, BAD_NAME, userOf, since, newCode, alive, login, limit, logout: res => cookies(res, null) };

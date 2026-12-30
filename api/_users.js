@@ -22,10 +22,12 @@ function named(rows) {
   const info = new Map(catalog().many(ids).map(m => [m.id, m]));
   return rows.map(r => { const m = r.key?.startsWith('mal:') && info.get(+r.key.slice(4)); return m ? { ...r, title: m.title, title_en: m.title_en, title_ja: m.title_ja, cover: m.cover } : r; });
 }
-const PUBLIC = `u.id, u.nome, u.icone, u.foto_v, case when u.mostra_online then extract(epoch from now() - u.visto)::int end as visto`;
+// Quem se escondeu só aparece para quem recebeu mensagem dele, e sem leitura nem horário.
+const PUBLIC = `u.id, u.nome, u.icone, u.foto_v, case when u.mostra_online and u.aparece then extract(epoch from now() - u.visto)::int end as visto`;
 
 async function sync(me, body) {
   const rows = body?.rows, since = body?.since;
+  if (body?.conta != null && body.conta !== me) throw db.fail('A conta mudou em outra aba.', 409); // aba antiga misturaria duas contas
   if (!Array.isArray(rows) || rows.length > ROWS || !int(since)) throw db.fail('Pedido inválido.', 400);
   const seen = new Set();
   const clean = rows.map(row => {
@@ -51,16 +53,17 @@ async function sync(me, body) {
   if (!account) throw db.fail('Esta conta não existe mais.', 401);
   const { ok } = account;
   const fresh = await db.query('select chave, rev, doc from leituras where usuario = $1 and rev > $2 and not (chave = any($3::text[])) order by rev', [me, since, ok]);
-  await usage(body.uso);
+  await usage(body.uso).catch(console.error); // é só acompanhamento: não pode derrubar a sincronização
   return { rev: account.rev, ok, novas: account.novas, rows: fresh.map(r => [r.chave, r.rev, r.doc]) };
 }
 
 // O navegador mede o que baixou de cada fonte e manda junto; serve só para acompanhar o consumo.
 async function usage(list) {
   if (!Array.isArray(list)) return;
+  const { SOURCES } = require('./_sources');
   for (const [source, via, bytes, count] of list.slice(0, 12).filter(Array.isArray)) {
-    if (!/^[a-z]{1,20}$/.test(source) || !['vercel', 'cloudflare'].includes(via) || !int(bytes) || !int(count)) continue;
-    await db.query(`insert into uso values(to_char(now(), 'YYYY-MM'), $1, $2, $3, $4) on conflict(mes, fonte, via) do update set bytes = uso.bytes + excluded.bytes, paginas = uso.paginas + excluded.paginas`, [source, via, bytes, count]);
+    if (typeof source !== 'string' || !Object.hasOwn(SOURCES, source) || !['vercel', 'cloudflare'].includes(via) || !int(bytes) || !int(count) || count > 10000) continue;
+    await db.query(`insert into uso values(to_char(now(), 'YYYY-MM'), $1, $2, $3, $4) on conflict(mes, fonte, via) do update set bytes = uso.bytes + excluded.bytes, paginas = least(uso.paginas::bigint + excluded.paginas, 2147483647)`, [source, via, bytes, count]);
   }
 }
 
@@ -192,8 +195,8 @@ const routes = {
   'POST /api/geral': (me, q, body) => sayAll(me, body),
   'GET /api/social': async me => named((await db.query(`select ${PUBLIC}, l.chave as key, l.titulo as title, coalesce(r.n, 0) as novas from usuarios u
     left join (select m.de, count(*) filter (where not m.lida)::int as n from mensagens m where m.para = $1 and ${FRESH} group by m.de) r on r.de = u.id
-    left join lateral (select chave, left(doc->'p'->>'title', 200) as titulo from leituras where usuario = u.id and lido is not null order by lido desc limit 1) l on true
-    where u.aparece or r.de is not null order by u.mostra_online desc, u.visto desc limit 50`, [me])).map(u => ({ ...u, eu: u.id === me }))),
+    left join lateral (select chave, left(doc->'p'->>'title', 200) as titulo from leituras where usuario = u.id and u.aparece and lido is not null order by lido desc limit 1) l on true
+    where u.aparece or r.de is not null order by visto nulls last, u.id limit 50`, [me])).map(u => ({ ...u, eu: u.id === me }))),
   'GET /api/perfil': async (me, q) => {
     const id = /^\d{1,9}$/.test(q.u || '') ? +q.u : 0;
     const [u] = await db.query(`select ${PUBLIC} from usuarios u where u.id = $1 and (u.aparece or u.id = $2)`, [id, me]);

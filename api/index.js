@@ -26,9 +26,13 @@ for (const p of POPULAR_MANGA) {
   memoryCoverCache.set(`${p.source}:${p.id}`, p.cover);
 }
 
+// imagem aberta direto na aba não pode rodar código (SVG de um servidor de fora)
+const inert = res => res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+
 async function image(res, from, cache) {
   const type = from.headers.get('content-type') || 'image/jpeg';
   if (!from.ok || !type.startsWith('image/')) return res.status(502).send('Imagem indisponível');
+  inert(res);
   res.setHeader('Content-Type', type);
   res.setHeader('Cache-Control', cache);
   return res.status(200).send(Buffer.from(await from.arrayBuffer()));
@@ -279,6 +283,7 @@ module.exports = async function handler(req, res) {
         if (!source || !chapter || isNaN(n) || n < 1) return res.status(400).send('Parâmetros inválidos');
         if (source === 'mangadex') {
           const img = await dex.image(chapter, n, q.eco === '1');
+          inert(res);
           res.setHeader('Content-Type', img.type);
           res.setHeader('Cache-Control', 'private, max-age=86400');
           return res.status(200).send(img.body);
@@ -322,6 +327,7 @@ module.exports = async function handler(req, res) {
     }
   } catch (err) {
     const status = err.status || 502;
+    if (status === 401) auth.logout(res); // conta removida: sem apagar o login, a página recarregaria sem parar
     return res.status(status).json({ error: err.message || 'Erro interno' });
   }
 };

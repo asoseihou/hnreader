@@ -33,6 +33,8 @@ async function call(path,options){
   const v=await hit.answer;options?.signal?.throwIfAborted();return structuredClone(v)
 }
 async function request(path,options){
+  // outra aba trocou de conta: seguir aqui misturaria o histórico das duas
+  if(WEB?.strayed()){location.reload();throw Error('A conta mudou em outra aba.')}
   // sem rede o navegador diz "Failed to fetch": troca por algo que se entende; cancelamento segue como está
   // no site, uma leitura que não responde em 35 s vira erro com botão, em vez de esperar para sempre
   const slowNet=new AbortController(),limit=WEB&&!options?.method&&setTimeout(()=>slowNet.abort(),35e3),given=options?.signal
