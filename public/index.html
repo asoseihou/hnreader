@@ -12,6 +12,7 @@
 <script src="/web.js" defer></script>
 <script src="/tools.js" defer></script>
 <script src="/app.js" defer></script>
+<button id="skip">Pular para o conteúdo</button>
 <nav id="nav" aria-label="Seções">
   <a href="#/"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.200a7.800 7.800 0 1 1 0 15.600 7.800 7.800 0 0 1 0-15.600zM16.500 7.500 10 10l-2.500 6.500L14 14zM12 10.900a1.100 1.100 0 1 1 0 2.200 1.100 1.100 0 0 1 0-2.200z"/></svg><span class="l">Explorar</span></a><a href="#/indice"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 5h3v3H3zM8 5h13v3H8zM3 10.500h3v3H3zM8 10.500h13v3H8zM3 16h3v3H3zM8 16h13v3H8z"/></svg><span class="l">Índice</span></a><a href="#/estante"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 4h4.500v13H3zM9 4h4.500v13H9zM15 4.800l4.200-1.100L22 16l-4.200 1.100zM2 19h20v2H2z"/></svg><span class="l">Estante</span></a><a href="#/historico"><svg class="i" viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.200a7.800 7.800 0 1 1 0 15.600 7.800 7.800 0 0 1 0-15.600zM11 6.500h2.200v5l3.600 2.200-1.100 1.900-4.700-2.900z"/></svg><span class="l">Histórico</span></a>
   <button id="bell" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7v5l-2 3v1h18v-1l-2-3V9a7 7 0 0 0-7-7zM9 20a3 3 0 0 0 6 0z"/></svg><span class="l">Notificações</span><b id="badge" hidden></b></button>
@@ -24,7 +25,7 @@
     <label>Luz <select data-light></select></label>
   </div>
 </nav>
-<main id="view"></main>
+<main id="view" tabindex="-1"></main>
 <section id="reader" hidden>
   <div id="bar">
     <a id="back" href="#/">← <span class="l">Voltar</span></a><strong id="title"></strong>
@@ -44,7 +45,7 @@
     <label>Brilho <input id="glow" type="range" min="40" max="100" step="5"></label>
   </div>
   <div id="paper" tabindex="-1"></div>
-  <div id="foot"><button id="next" aria-label="Avançar">←</button><input id="seek" type="range" min="1" aria-label="Página"><button id="prev" aria-label="Voltar página">→</button><span id="pos"></span></div>
+  <div id="foot"><button id="next" aria-label="Avançar">←</button><input id="seek" type="range" min="1" aria-label="Página"><button id="prev" aria-label="Voltar página">→</button><span id="pos" aria-live="polite"></span></div>
 </section>
 <dialog id="alerts" aria-labelledby="alerts-title">
   <header><h2 id="alerts-title">Notificações</h2><button id="alerts-close" aria-label="Fechar">✕</button></header>

@@ -99,8 +99,11 @@ function bones({hash,link}){
     ['','estante','historico'].includes(firstOf(hash))?el('div',{},bone('h'),el('div',{className:'grid'},...Array.from({length:12},()=>bone('c')))):el('div',{},bone('h'),...Array.from({length:8},()=>bone('')))
   $('view').replaceChildren(box);if(sheet)$('view').scrollTop=0;else scrollTo(0,0)
 }
+// O nome da aba diz em que tela se está; o leitor de tela fala isso a cada troca.
+function naming(){const t=(!$('reader').hidden?$('title'):location.hash.length>2&&$('view').querySelector('h1'))?.textContent;document.title=t?t+' · HN Reader':'HN Reader'}
 // A tela nova está pintada: some o aviso de espera e a rolagem vai para o lugar.
 function settle(){
+  naming()
   clearTimeout(slow);$('wait').hidden=true
   const m=landing;landing=null
   if(m&&!$('view').hidden){
@@ -145,7 +148,7 @@ async function route(move){
   // a lista de capítulos chega depois e só então a página tem altura para a posição antiga
   if(move?.back&&!reading&&!sheet&&move.top>scrollY&&scrollY+innerHeight>=move.floor)scrollTo(0,move.top)
 }
-function show(signal,...kids){if(signal.aborted||signal!==nav.signal)return;$('view').replaceChildren(...kids.filter(Boolean));const m=landing;settle();if(m)m.floor=document.documentElement.scrollHeight-2}
+function show(signal,...kids){if(signal.aborted||signal!==nav.signal)return;const held=$('view').contains(document.activeElement);$('view').replaceChildren(...kids.filter(Boolean));if(held)$('view').focus({preventScroll:true});const m=landing;settle();if(m)m.floor=document.documentElement.scrollHeight-2}
 
 const coverOf=(id,cover,large)=>cover&&'/capa?'+new URLSearchParams(large?{id,g:1}:{id})
 const extCover=(source,id)=>'/capa?'+new URLSearchParams({source,id})
@@ -540,7 +543,7 @@ function start(b){
 function open(b,p){
   if(small.matches&&!prefs.hint){prefs.hint=true;savePrefs();flash('Toque no meio da página para esconder ou mostrar os controles.')}
   $('seek').disabled=false;$('seek').max=b.pages.length
-  book=b;$('title').textContent=b.title
+  book=b;$('title').textContent=b.title;naming()
   $('chapter').hidden=!b.list.length;$('chapter').replaceChildren(...b.list.map(([href,t])=>new Option(t,href)));$('chapter').selectedIndex=b.index
   $('show').hidden=!b.pages.some(x=>x.blocks.length)
   $('hd').hidden=!WEB||b.source!=='mangadex';$('hd').setAttribute('aria-pressed',highRes(b.img))
@@ -629,6 +632,7 @@ function leave(){saveProgress();watcher?.disconnect();closePop();book=null}
 
 function render(p,lazy=false){
   const page=el('div',{className:'page'}),img=lazy?el('img',{alt:'',loading:'lazy'}):ready(p)
+  img.alt='Página '+(book.pages.indexOf(p)+1)
   const fit=()=>{ // cabe na altura e na parte que lhe cabe da largura
     if(!book)return
     const c=cut(),w=p.w||img.naturalWidth,t=p.h||img.naturalHeight
@@ -785,6 +789,7 @@ async function stayAwake(){
 document.addEventListener('visibilitychange',stayAwake)
 new MutationObserver(stayAwake).observe($('reader'),{attributeFilter:['hidden']})
 $('tune').onclick=()=>$('tune').setAttribute('aria-expanded',$('bar').classList.toggle('open'))
+$('skip').onclick=()=>($('view').hidden?$('paper'):$('view')).focus()
 $('more').onclick=()=>$('more').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
 document.querySelectorAll('.pc').forEach(a=>a.hidden=!['127.0.0.1','localhost'].includes(location.hostname))
 if(WEB)document.querySelectorAll('.pc,.app').forEach(a=>a.remove())

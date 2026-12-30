@@ -30,7 +30,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   const panel=el('section',{id:'soc',hidden:true}),box=el('dialog',{id:'pf'})
   mine.setAttribute('aria-label','Meu perfil');mine.setAttribute('aria-haspopup','dialog')
   social.setAttribute('aria-expanded','false');social.setAttribute('aria-controls','soc');panel.setAttribute('aria-label','Social')
-  social.append(...drawn('Social'));$('more').before(social);$('extra').prepend(mine);document.body.append(panel,box)
+  social.append(...drawn('Social'));$('more').before(social);$('extra').prepend(mine);panel.tabIndex=-1;document.body.append(panel,box)
   const paint=()=>mine.replaceChildren(face(me),el('span',{className:'nome',textContent:'Meu perfil'}))
   const load=async()=>{me=await call('/api/me');paint()}
   mine.append(svg('gato'));load().catch(()=>{})
@@ -38,7 +38,7 @@ cha:['#d9d9d9','#d5281e','<path d="M4 9h13v1h1.500a3 3 0 0 1 0 6H16a6 6 0 0 1-5 
   const bubble=n=>{const b=el('b',{className:'bn',textContent:n>9?'9+':n});b.setAttribute('aria-label',n>9?'mais de 9 mensagens novas':n===1?'1 mensagem nova':n+' mensagens novas');return b}
   const balloon=()=>{const n=el('span',{className:'ic'});n.style.background='#111';n.innerHTML='<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 4h18v12h-9l-5 5v-5H3z"/></svg>';return n}
   // A lista só é pedida quando alguém abre o painel: consultar em laço manteria o banco acordado.
-  function toggle(open){panel.hidden=!open;social.setAttribute('aria-expanded',open);if(open)drawSocial()}
+  function toggle(open){panel.hidden=!open;social.setAttribute('aria-expanded',open);if(open){panel.focus();drawSocial()}}
   const sayTo=u=>{const b=el('button',{className:'say',onclick:()=>talk(u)},...drawn('Conversar'));b.setAttribute('aria-label','Conversar com '+u.nome);return b}
   async function drawSocial(){
     const head=el('header',{},el('h2',{textContent:'Social'}),close(()=>{toggle(false);social.focus()}))
