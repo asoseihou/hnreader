@@ -84,6 +84,8 @@ if(account){
   const alone=(key,o)=>{const d={prog:{},done:{},seen:{},list:{},gone:{},off:{},wiped:{}};unpack(d,key,o);return print(pack(d,key))}
   // a mesma regra do servidor: uma chave que ele recusa travaria o envio de todas as outras
   const VALID=/^(meta|avisos|mal:\d{1,9}|ext:[a-z]{1,20}:[^\0\p{Cs}]{1,200})$/u
+  // leitura com chave recusada nunca sobe: antes de apagar os dados daqui, é preciso avisar
+  const stuck=d=>[d.prog,d.done,d.seen].some(o=>Object.keys(o).some(k=>!VALID.test(k)))
   const pending=d=>[...new Set(['meta','avisos',...Object.keys(d.prog),...Object.keys(d.done),...Object.keys(d.seen),...Object.keys(d.wiped),...[...Object.keys(d.list),...Object.keys(d.gone)].map(i=>'mal:'+i)])].filter(k=>VALID.test(k)).flatMap(key=>{const o=pack(d,key);if(!o)return [];const h=print(o);return d.sync.rows[key]?.[1]===h?[]:[{key,o,h}]})
   { // o que este navegador já tinha visto ou apagado antes de ir para a conta
     const d=read(),had=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return []}}
@@ -99,8 +101,9 @@ if(account){
       let changed=false
       for(let turn=0;turn<60;turn++){
         again=false
+        // acima de 150 mil letras o servidor recusa: fica aqui, sem ocupar o lugar das outras
         const d=read(),all=pending(d),rows=[];let size=0
-        for(const r of all){const n=JSON.stringify(r.o).length*3;if(rows.length&&(rows.length>=150||size+n>(keepalive?50e3:1.5e6)))break;size+=n;rows.push(r)}
+        for(const r of all){const n=JSON.stringify(r.o).length*3;if(n>45e4)continue;if(rows.length&&(rows.length>=150||size+n>(keepalive?50e3:1.5e6)))break;size+=n;rows.push(r)}
         const uso=[...used].map(([k,v])=>[...k.split(' '),...v]);used.clear()
         let r;try{r=await call('/api/sync',{method:'POST',keepalive:keepalive&&size<50e3,headers:{'Content-Type':'application/json'},body:JSON.stringify({conta:+account,since:d.sync.rev,rows:rows.map(r=>[r.key,d.sync.rows[r.key]?.[0]||0,r.o]),uso})})}
         catch(e){for(const [s,v,b,n] of uso)count(s+' '+v,b,n);throw e}
@@ -148,7 +151,7 @@ if(account){
   addEventListener('online',refresh)
 
   window.WEB={
-    sync,strayed:()=>signedIn()!==account,unsent:()=>pending(read()).length>0,lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
+    sync,strayed:()=>signedIn()!==account,unsent:()=>{const d=read();return stuck(d)||pending(d).length>0},lists:()=>read().list,mine:()=>new Set(Object.keys(read().prog)),
     // o modo de leitura fica guardado por mangá e contaria a quem usar o navegador depois o que foi lido
     forget(){for(const k of [KEY,'leitor_lancamentos','leitor_dados_antigo'])localStorage.removeItem(k);const p=JSON.parse(localStorage.getItem('leitor')||'{}');delete p.modes;delete p.shift;localStorage.setItem('leitor',JSON.stringify(p))},
     marks:state=>marks(read(),state),mark(ids,state){const d=read();if(mark(d,ids,state)){save(d);soon()}},

@@ -41,12 +41,12 @@ function network(ip) {
   return [...a, ...(ip.includes('::') ? Array(Math.max(0, 8 - a.length - b.length)).fill('0') : []), ...b].slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':');
 }
 
-// Conta a tentativa antes de conferir a senha; a contagem recomeça depois de 15 minutos.
-async function limit(key, max) {
+// Conta a tentativa antes de conferir a senha; a contagem recomeça depois de 15 minutos, ou de um dia.
+async function limit(key, max, day = false) {
   const [{ n }] = await db.query(`insert into tentativas(chave, n) values($1, 1) on conflict(chave) do update set
-    n = case when tentativas.desde < now() - interval '15 minutes' then 1 else tentativas.n + 1 end,
-    desde = case when tentativas.desde < now() - interval '15 minutes' then now() else tentativas.desde end returning n`, [key]);
-  if (n > max) throw db.fail('Muitas tentativas. Espere 15 minutos.', 429);
+    n = case when tentativas.desde < now() - $2::interval then 1 else tentativas.n + 1 end,
+    desde = case when tentativas.desde < now() - $2::interval then now() else tentativas.desde end returning n`, [key, day ? '1 day' : '15 minutes']);
+  if (n > max) throw db.fail(day ? 'Muitas contas novas nesta rede. Tente amanhã.' : 'Muitas tentativas. Espere 15 minutos.', 429);
 }
 
 // 10 erros por nome em cada rede: quem erra de propósito não tranca o dono, que está em outra. O teto por nome segura quem usa muitas redes.
@@ -112,6 +112,7 @@ async function login(req, res) {
       if (!invite || !same(field('convite').trim(), invite)) return page(res, 401, mode, 'Senha do convite incorreta.', name);
       if (!clear(name)) return page(res, 400, mode, BAD_NAME, name);
       if (password.length < 8) return page(res, 400, mode, 'A senha precisa de pelo menos 8 caracteres.', name);
+      await limit('conta:' + net, 10, true); // uma pessoa com o convite não ocupa todas as vagas
       const [row] = await db.query('insert into usuarios(nome, chave, senha, senha_em) select $1, $2, $3, $4 where (select count(*) from usuarios) < $5 on conflict(chave) do nothing returning id', [name, key, await hash(password), at, ACCOUNTS]);
       if (!row && !(await db.query('select 1 from usuarios where chave = $1', [key])).length) return page(res, 403, mode, 'O site chegou ao limite de contas.', name);
       if (!row) return page(res, 409, mode, 'Esse nome já existe. Escolha outro.', name);
