@@ -1,6 +1,6 @@
 [package]
 name = "leitor-manga"
-version = "1.3.3"
+version = "1.3.4"
 edition = "2021"
 authors = ["asoseihou"]
 description = "Leitor de mangá local, com catálogo, dicionário e leitura pelo celular"

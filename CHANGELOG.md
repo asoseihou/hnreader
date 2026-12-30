@@ -1,5 +1,6 @@
 # Versões
 
+- **1.3.4** (29/12/2026): correções de segurança e leitura mais acessível pelo teclado e por leitor de tela.
 - **1.3.3** (28/12/2026): ficha em painel ao lado da lista, troca de tela mais suave e correção nos lançamentos.
 - **1.3.2** (27/12/2026): correções na busca, nos capítulos e nas notificações.
 - **1.3.1** (27/12/2026): botão de notificações em destaque e ajustes no celular.
